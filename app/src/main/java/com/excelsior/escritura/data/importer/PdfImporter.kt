@@ -1,0 +1,128 @@
+package com.excelsior.escritura.data.importer
+
+import android.content.Context
+import android.database.Cursor
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import java.util.Locale
+
+data class PdfPageText(val pageNumber: Int, val text: String)
+
+data class PdfImportResult(val fileHash: String, val pages: List<PdfPageText>)
+
+class PdfImporter(private val context: Context) {
+    private val recognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
+
+    suspend fun displayName(uri: Uri): String = withContext(Dispatchers.IO) {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor: Cursor ->
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIndex >= 0 && cursor.moveToFirst()) cursor.getString(nameIndex) else null
+            }
+            ?: "Documento.pdf"
+    }
+
+    suspend fun extract(
+        uri: Uri,
+        onProgress: (page: Int, total: Int, usingOcr: Boolean) -> Unit
+    ): PdfImportResult = withContext(Dispatchers.IO) {
+        PDFBoxResourceLoader.init(context)
+        val tempFile = File.createTempFile("excelsior-pdf-", ".pdf", context.cacheDir)
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IOException("No se pudo abrir el PDF seleccionado.")
+            input.use { source ->
+                DigestInputStream(source, digest).use { digestInput ->
+                    FileOutputStream(tempFile).use { output -> digestInput.copyTo(output) }
+                }
+            }
+            val fileHash = digest.digest().toHex()
+            val pages = ArrayList<PdfPageText>()
+
+            PDDocument.load(tempFile).use { document ->
+                if (document.isEncrypted) {
+                    throw IOException("El PDF está protegido con contraseña y no se puede leer.")
+                }
+                val fileDescriptor = ParcelFileDescriptor.open(
+                    tempFile,
+                    ParcelFileDescriptor.MODE_READ_ONLY
+                )
+                PdfRenderer(fileDescriptor).use { renderer ->
+                    for (pageIndex in 0 until document.numberOfPages) {
+                        val pageNumber = pageIndex + 1
+                        val stripper = PDFTextStripper().apply {
+                            startPage = pageNumber
+                            endPage = pageNumber
+                        }
+                        val extractedText = stripper.getText(document).trim()
+                        val needsOcr = extractedText.length < MIN_TEXT_LENGTH
+                        onProgress(pageNumber, document.numberOfPages, needsOcr)
+                        val pageText = if (needsOcr) {
+                            recognizePage(renderer, pageIndex)
+                        } else {
+                            extractedText
+                        }
+                        if (pageText.isNotBlank()) {
+                            pages += PdfPageText(pageNumber, pageText)
+                        }
+                    }
+                }
+            }
+            PdfImportResult(fileHash, pages)
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    private suspend fun recognizePage(renderer: PdfRenderer, pageIndex: Int): String {
+        renderer.openPage(pageIndex).use { page ->
+            val scale = minOf(2f, MAX_RENDER_DIMENSION.toFloat() / maxOf(page.width, page.height))
+            val bitmap = Bitmap.createBitmap(
+                (page.width * scale).toInt().coerceAtLeast(1),
+                (page.height * scale).toInt().coerceAtLeast(1),
+                Bitmap.Config.ARGB_8888
+            )
+            try {
+                page.render(
+                    bitmap,
+                    null,
+                    Matrix().apply { setScale(scale, scale) },
+                    PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
+                )
+                return recognizer.process(InputImage.fromBitmap(bitmap, 0)).await().text
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    private fun ByteArray.toHex(): String = joinToString("") {
+        String.format(Locale.ROOT, "%02x", it)
+    }
+
+    companion object {
+        private const val MIN_TEXT_LENGTH = 24
+        private const val MAX_RENDER_DIMENSION = 2400
+    }
+}

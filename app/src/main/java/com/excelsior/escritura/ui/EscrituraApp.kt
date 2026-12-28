@@ -1,0 +1,1513 @@
+package com.excelsior.escritura.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.excelsior.escritura.data.local.AreaEntity
+import com.excelsior.escritura.data.local.ConnectionEntity
+import com.excelsior.escritura.data.local.FragmentEntity
+import com.excelsior.escritura.data.local.ProjectEntity
+import com.excelsior.escritura.data.local.RecommendationEntity
+import com.excelsior.escritura.data.export.ExportFormat
+import com.excelsior.escritura.data.settings.ThemePreference
+import com.excelsior.escritura.domain.model.ClassificationProposal
+import com.excelsior.escritura.domain.model.ProjectType
+import com.excelsior.escritura.domain.model.RecommendationStatus
+
+@Composable
+fun EscrituraApp(viewModel: AppViewModel) {
+    val projects by viewModel.projects.collectAsStateWithLifecycle()
+    val areas by viewModel.areas.collectAsStateWithLifecycle()
+    val fragments by viewModel.fragments.collectAsStateWithLifecycle()
+    val recommendations by viewModel.recommendations.collectAsStateWithLifecycle()
+    val connections by viewModel.connections.collectAsStateWithLifecycle()
+    val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
+    val pdfImportState by viewModel.pdfImportState.collectAsStateWithLifecycle()
+    val classificationState by viewModel.classificationState.collectAsStateWithLifecycle()
+    val recommendationAnalysisState by viewModel.recommendationAnalysisState.collectAsStateWithLifecycle()
+    val backendUrl by viewModel.backendUrl.collectAsStateWithLifecycle()
+    val theme by viewModel.theme.collectAsStateWithLifecycle()
+    var activeProject by remember { mutableStateOf<ProjectEntity?>(null) }
+    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val projectId = activeProject?.id
+        if (uri != null && projectId != null) viewModel.importPdf(projectId, uri)
+    }
+    val pdfExportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ExportFormat.PDF.mimeType)
+    ) { uri ->
+        val projectId = activeProject?.id
+        if (uri != null && projectId != null) viewModel.exportProject(projectId, uri, ExportFormat.PDF)
+    }
+    val docxExportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ExportFormat.DOCX.mimeType)
+    ) { uri ->
+        val projectId = activeProject?.id
+        if (uri != null && projectId != null) viewModel.exportProject(projectId, uri, ExportFormat.DOCX)
+    }
+
+    if (errorMessage != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::clearError,
+            title = { Text("No se pudo completar la operación") },
+            text = { Text(errorMessage.orEmpty()) },
+            confirmButton = {
+                TextButton(onClick = viewModel::clearError) { Text("Aceptar") }
+            }
+        )
+    }
+    pdfImportState.message?.let { message ->
+        AlertDialog(
+            onDismissRequest = viewModel::clearPdfImportMessage,
+            title = { Text("Importación de PDF") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = viewModel::clearPdfImportMessage) { Text("Aceptar") }
+            }
+        )
+    }
+
+    if (activeProject == null) {
+        ProjectsScreen(
+            projects = projects,
+            onOpen = {
+                activeProject = it
+                viewModel.openProject(it)
+            },
+            onCreate = viewModel::createProject,
+            onRename = viewModel::renameProject,
+            onDelete = viewModel::deleteProject,
+            backendUrl = backendUrl,
+            theme = theme,
+            onSaveBackendUrl = viewModel::saveBackendUrl,
+            onSaveTheme = viewModel::saveTheme
+        )
+    } else {
+        ProjectEditorScreen(
+            project = activeProject!!,
+            areas = areas,
+            fragments = fragments,
+            importState = pdfImportState,
+            classificationState = classificationState,
+            recommendationAnalysisState = recommendationAnalysisState,
+            recommendations = recommendations,
+            connections = connections,
+            backendUrl = backendUrl,
+            onBack = {
+                activeProject = null
+                viewModel.closeProject()
+            },
+            onRenameProject = { name ->
+                activeProject = activeProject!!.copy(name = name)
+                viewModel.renameProject(activeProject!!, name)
+            },
+            onCreateArea = { viewModel.createArea(activeProject!!.id, it) },
+            onRenameArea = viewModel::renameArea,
+            onDeleteArea = viewModel::deleteArea,
+            onSaveFragment = { id, areaId, text, sourcePage, contentHash ->
+                viewModel.saveFragment(activeProject!!.id, id, areaId, text, sourcePage, contentHash)
+            },
+            onPickPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
+            onClassify = { viewModel.classify(activeProject!!, fragments, areas) },
+            onUpdateClassification = viewModel::updateClassificationArea,
+            onApplyClassification = {
+                viewModel.applyClassification(activeProject!!.id, fragments)
+            },
+            onDiscardClassification = viewModel::discardClassification,
+            onClearClassificationMessage = viewModel::clearClassificationMessage,
+            onAnalyzeRecommendations = {
+                viewModel.analyzeRecommendations(activeProject!!, fragments, areas)
+            },
+            onClearRecommendationAnalysisMessage = viewModel::clearRecommendationAnalysisMessage,
+            onUpdateRecommendationStatus = viewModel::updateRecommendationsStatus,
+            onCompleteRecommendation = viewModel::completeRecommendation,
+            onExport = { format ->
+                val baseName = activeProject!!.name
+                    .replace(Regex("[^A-Za-z0-9._-]+"), "_")
+                    .trim('_')
+                    .ifBlank { "proyecto" }
+                val filename = "$baseName.${format.extension}"
+                when (format) {
+                    ExportFormat.PDF -> pdfExportPicker.launch(filename)
+                    ExportFormat.DOCX -> docxExportPicker.launch(filename)
+                }
+            },
+            onDeleteFragment = viewModel::deleteFragment,
+            onCreateConnection = { sourceId, targetId, label ->
+                viewModel.createConnection(activeProject!!.id, sourceId, targetId, label)
+            },
+            onDeleteConnection = viewModel::deleteConnection,
+            onUpdateConnectionLabel = viewModel::updateConnectionLabel
+        )
+    }
+}
+
+@Composable
+private fun ProjectsScreen(
+    projects: List<ProjectEntity>,
+    onOpen: (ProjectEntity) -> Unit,
+    onCreate: (String, ProjectType) -> Unit,
+    onRename: (ProjectEntity, String) -> Unit,
+    onDelete: (ProjectEntity) -> Unit,
+    backendUrl: String,
+    theme: ThemePreference,
+    onSaveBackendUrl: (String) -> Unit,
+    onSaveTheme: (ThemePreference) -> Unit
+) {
+    var showCreate by remember { mutableStateOf(false) }
+    var projectToEdit by remember { mutableStateOf<ProjectEntity?>(null) }
+    var projectToDelete by remember { mutableStateOf<ProjectEntity?>(null) }
+    var showSettings by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredProjects = projects.filter { it.name.contains(searchQuery, ignoreCase = true) }
+
+    Scaffold(
+        floatingActionButton = {
+            FloatingActionButton(onClick = { showCreate = true }) {
+                Icon(Icons.Default.Add, contentDescription = "Crear proyecto")
+            }
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)) {
+            Spacer(Modifier.height(28.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Excelsior", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text("Tu espacio para ordenar historias e ideas", style = MaterialTheme.typography.bodyLarge)
+                }
+                IconButton(onClick = { showSettings = true }) {
+                    Icon(Icons.Default.Settings, contentDescription = "Ajustes")
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            if (projects.isNotEmpty()) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Buscar proyectos") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+            if (projects.isEmpty()) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text("Aún no tienes proyectos", style = MaterialTheme.typography.titleMedium)
+                        Text("Crea uno para empezar a reunir tus notas y borradores.")
+                        Spacer(Modifier.height(12.dp))
+                        Button(onClick = { showCreate = true }) { Text("Crear proyecto") }
+                    }
+                }
+            } else {
+                if (filteredProjects.isEmpty()) {
+                    Text("No se encontraron proyectos con ese nombre.")
+                }
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(filteredProjects, key = { it.id }) { project ->
+                        Card(
+                            onClick = { onOpen(project) },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors()
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, bottom = 14.dp, end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(project.name, style = MaterialTheme.typography.titleMedium)
+                                    Text(ProjectType.fromStoredValue(project.type).label, style = MaterialTheme.typography.bodyMedium)
+                                }
+                                IconButton(onClick = { projectToEdit = project }) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Renombrar proyecto")
+                                }
+                                IconButton(onClick = { projectToDelete = project }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Eliminar proyecto")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCreate) {
+        ProjectDialog(
+            title = "Nuevo proyecto",
+            onDismiss = { showCreate = false },
+            onSave = { name, type ->
+                onCreate(name, type)
+                showCreate = false
+            }
+        )
+    }
+    projectToEdit?.let { project ->
+        TextEntryDialog(
+            title = "Renombrar proyecto",
+            initialValue = project.name,
+            onDismiss = { projectToEdit = null },
+            onSave = { onRename(project, it); projectToEdit = null }
+        )
+    }
+    projectToDelete?.let { project ->
+        ConfirmDialog(
+            title = "Eliminar proyecto",
+            message = "Se eliminarán “${project.name}” y todo su contenido. Esta acción no se puede deshacer.",
+            onDismiss = { projectToDelete = null },
+            onConfirm = { onDelete(project); projectToDelete = null }
+        )
+    }
+    if (showSettings) {
+        SettingsDialog(
+            backendUrl = backendUrl,
+            theme = theme,
+            onDismiss = { showSettings = false },
+            onSaveBackendUrl = onSaveBackendUrl,
+            onSaveTheme = onSaveTheme
+        )
+    }
+}
+
+@Composable
+private fun ProjectDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    onSave: (String, ProjectType) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf(ProjectType.NOVELA) }
+    var expanded by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nombre del proyecto") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+                )
+                Box {
+                    androidx.compose.material3.OutlinedButton(onClick = { expanded = true }) {
+                        Text("Tipo: ${type.label}")
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        ProjectType.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.label) },
+                                onClick = { type = option; expanded = false }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name.trim(), type) }, enabled = name.isNotBlank()) { Text("Crear") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun ProjectEditorScreen(
+    project: ProjectEntity,
+    areas: List<AreaEntity>,
+    fragments: List<FragmentEntity>,
+    importState: PdfImportUiState,
+    classificationState: ClassificationUiState,
+    recommendationAnalysisState: RecommendationAnalysisUiState,
+    recommendations: List<RecommendationEntity>,
+    connections: List<ConnectionEntity>,
+    backendUrl: String,
+    onBack: () -> Unit,
+    onRenameProject: (String) -> Unit,
+    onCreateArea: (String) -> Unit,
+    onRenameArea: (AreaEntity, String) -> Unit,
+    onDeleteArea: (AreaEntity) -> Unit,
+    onSaveFragment: (Long, Long?, String, Int?, String?) -> Unit,
+    onPickPdf: () -> Unit,
+    onClassify: () -> Unit,
+    onUpdateClassification: (String, Long?) -> Unit,
+    onApplyClassification: () -> Unit,
+    onDiscardClassification: () -> Unit,
+    onClearClassificationMessage: () -> Unit,
+    onAnalyzeRecommendations: () -> Unit,
+    onClearRecommendationAnalysisMessage: () -> Unit,
+    onUpdateRecommendationStatus: (List<RecommendationEntity>, RecommendationStatus) -> Unit,
+    onCompleteRecommendation: (RecommendationEntity, Long?, String) -> Unit,
+    onExport: (ExportFormat) -> Unit,
+    onDeleteFragment: (FragmentEntity) -> Unit,
+    onCreateConnection: (Long, Long, String) -> Unit,
+    onDeleteConnection: (ConnectionEntity) -> Unit,
+    onUpdateConnectionLabel: (ConnectionEntity, String) -> Unit
+) {
+    var selectedAreaId by remember(project.id) { mutableStateOf<Long?>(null) }
+    var selectedArea by remember { mutableStateOf<AreaEntity?>(null) }
+    var fragmentToEdit by remember { mutableStateOf<FragmentEntity?>(null) }
+    var showNewFragment by remember { mutableStateOf(false) }
+    var showNewArea by remember { mutableStateOf(false) }
+    var showRenameArea by remember { mutableStateOf(false) }
+    var showDeleteArea by remember { mutableStateOf(false) }
+    var showRenameProject by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var showClassificationConsent by remember { mutableStateOf(false) }
+    var showRecommendationConsent by remember { mutableStateOf(false) }
+    var showNewConnection by remember { mutableStateOf(false) }
+    var connectionToDelete by remember { mutableStateOf<ConnectionEntity?>(null) }
+    var connectionToEdit by remember { mutableStateOf<ConnectionEntity?>(null) }
+    var selectedTab by remember(project.id) { mutableStateOf(0) }
+    var fragmentToDelete by remember { mutableStateOf<FragmentEntity?>(null) }
+    val currentArea = areas.firstOrNull { it.id == selectedAreaId }
+    val visibleFragments = fragments.filter { it.areaId == selectedAreaId }
+
+    Scaffold(
+        floatingActionButton = {
+            when (selectedTab) {
+                0 -> FloatingActionButton(onClick = { showNewFragment = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "Añadir fragmento")
+                }
+                2 -> FloatingActionButton(onClick = { showNewConnection = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "Crear conexión")
+                }
+            }
+        },
+        topBar = {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(project.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(ProjectType.fromStoredValue(project.type).label, style = MaterialTheme.typography.bodySmall)
+                }
+                IconButton(onClick = onPickPdf, enabled = !importState.isImporting) {
+                    Icon(Icons.Default.PictureAsPdf, contentDescription = "Importar PDF")
+                }
+                IconButton(onClick = { showExportDialog = true }) {
+                    Icon(Icons.Default.FileDownload, contentDescription = "Exportar proyecto")
+                }
+                IconButton(onClick = { showRenameProject = true }) {
+                    Icon(Icons.Default.Edit, contentDescription = "Renombrar proyecto")
+                }
+            }
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+            if (importState.isImporting) {
+                LinearProgressIndicator(
+                    progress = {
+                        if (importState.totalPages == 0) 0f
+                        else (importState.currentPage.toFloat() / importState.totalPages).coerceIn(0f, 1f)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    if (importState.totalPages == 0) importState.status
+                    else "${importState.status} (${importState.currentPage}/${importState.totalPages})",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            if (classificationState.isRunning) {
+                LinearProgressIndicator(
+                    progress = {
+                        if (classificationState.totalBatches == 0) 0f
+                        else (classificationState.completedBatches.toFloat() /
+                            classificationState.totalBatches).coerceIn(0f, 1f)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "Clasificando bloque ${classificationState.completedBatches} de " +
+                        "${classificationState.totalBatches}…",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            TabRow(selectedTabIndex = selectedTab) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text("Editor") }
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text("Recomendaciones") }
+                )
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    text = { Text("Conexiones") }
+                )
+            }
+            if (selectedTab == 0) {
+                Column(Modifier.weight(1f)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Áreas", style = MaterialTheme.typography.titleMedium)
+                        Row {
+                            if (currentArea != null) {
+                                IconButton(onClick = { selectedArea = currentArea; showRenameArea = true }) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Renombrar área")
+                                }
+                                IconButton(onClick = { selectedArea = currentArea; showDeleteArea = true }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Eliminar área")
+                                }
+                            }
+                            IconButton(onClick = { showNewArea = true }) {
+                                Icon(Icons.Default.Add, contentDescription = "Crear área")
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AssistChip(
+                            onClick = { selectedAreaId = null },
+                            label = { Text("Sin clasificar") },
+                            leadingIcon = if (selectedAreaId == null) {
+                                { Text("✓", fontWeight = FontWeight.Bold) }
+                            } else null
+                        )
+                        areas.forEach { area ->
+                            AssistChip(
+                                onClick = { selectedAreaId = area.id },
+                                label = { Text(area.name) },
+                                leadingIcon = if (selectedAreaId == area.id) {
+                                    { Text("✓", fontWeight = FontWeight.Bold) }
+                                } else null
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { showClassificationConsent = true },
+                        enabled = fragments.isNotEmpty() &&
+                            !classificationState.isRunning &&
+                            backendUrl.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Clasificar con IA")
+                    }
+                    if (backendUrl.isBlank()) {
+                        Text(
+                            "Configura una URL HTTPS del backend en Ajustes para habilitar la clasificación.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        currentArea?.name ?: "Sin clasificar",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (visibleFragments.isEmpty()) {
+                        Text(
+                            "Esta área está vacía. Añade un fragmento para guardar una nota o un borrador.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(visibleFragments, key = { it.id }) { fragment ->
+                                Card(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(14.dp)) {
+                                        Text(fragment.text, style = MaterialTheme.typography.bodyLarge, maxLines = 6)
+                                        fragment.sourcePage?.let {
+                                            Spacer(Modifier.height(6.dp))
+                                            Text("Página de origen: $it", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        Row(Modifier.align(Alignment.End)) {
+                                            TextButton(onClick = { fragmentToEdit = fragment }) {
+                                                Icon(Icons.Default.Edit, contentDescription = null)
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Editar o mover")
+                                            }
+                                            TextButton(onClick = { fragmentToDelete = fragment }) {
+                                                Icon(Icons.Default.Delete, contentDescription = null)
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Eliminar")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (selectedTab == 1) {
+                RecommendationsContent(
+                    modifier = Modifier.weight(1f),
+                    recommendations = recommendations,
+                    areas = areas,
+                    analysisState = recommendationAnalysisState,
+                    backendConfigured = backendUrl.isNotBlank(),
+                    onAnalyze = { showRecommendationConsent = true },
+                    onClearMessage = onClearRecommendationAnalysisMessage,
+                    onUpdateStatus = onUpdateRecommendationStatus,
+                    onComplete = onCompleteRecommendation
+                )
+            } else {
+                ConnectionsContent(
+                    modifier = Modifier.weight(1f),
+                    connections = connections,
+                    fragments = fragments,
+                    areas = areas,
+                    onEdit = { connectionToEdit = it },
+                    onDelete = { connectionToDelete = it }
+                )
+            }
+        }
+    }
+
+    if (showNewFragment || fragmentToEdit != null) {
+        val editing = fragmentToEdit
+        FragmentDialog(
+            title = if (editing == null) "Nuevo fragmento" else "Editar fragmento",
+            initialText = editing?.text.orEmpty(),
+            initialAreaId = if (editing != null) editing.areaId else selectedAreaId,
+            areas = areas,
+            onDismiss = { showNewFragment = false; fragmentToEdit = null },
+            onSave = { areaId, text ->
+                onSaveFragment(
+                    editing?.id ?: 0L,
+                    areaId,
+                    text,
+                    editing?.sourcePage,
+                    editing?.contentHash
+                )
+                showNewFragment = false
+                fragmentToEdit = null
+            }
+        )
+    }
+    if (showNewArea) {
+        TextEntryDialog("Nueva área", "", { showNewArea = false }, {
+            onCreateArea(it)
+            showNewArea = false
+        })
+    }
+    if (showNewConnection) {
+        NewConnectionDialog(
+            fragments = fragments,
+            areas = areas,
+            onDismiss = { showNewConnection = false },
+            onCreate = { sourceId, targetId, label ->
+                onCreateConnection(sourceId, targetId, label)
+                showNewConnection = false
+            }
+        )
+    }
+    connectionToDelete?.let { connection ->
+        ConfirmDialog(
+            title = "Eliminar conexión",
+            message = "Se eliminará este vínculo, pero los fragmentos se conservarán.",
+            onDismiss = { connectionToDelete = null },
+            onConfirm = {
+                onDeleteConnection(connection)
+                connectionToDelete = null
+            }
+        )
+    }
+    connectionToEdit?.let { connection ->
+        EditConnectionLabelDialog(
+            connection = connection,
+            onDismiss = { connectionToEdit = null },
+            onSave = { label ->
+                onUpdateConnectionLabel(connection, label)
+                connectionToEdit = null
+            }
+        )
+    }
+    if (showRenameArea && selectedArea != null) {
+        TextEntryDialog("Renombrar área", selectedArea!!.name, { showRenameArea = false }, {
+            onRenameArea(selectedArea!!, it)
+            showRenameArea = false
+        })
+    }
+    if (showDeleteArea && selectedArea != null) {
+        ConfirmDialog(
+            "Eliminar área",
+            "Los fragmentos se conservarán y pasarán a “Sin clasificar”.",
+            onDismiss = { showDeleteArea = false },
+            onConfirm = {
+                onDeleteArea(selectedArea!!)
+                selectedAreaId = null
+                showDeleteArea = false
+            }
+        )
+    }
+    if (showRenameProject) {
+        TextEntryDialog(
+            "Renombrar proyecto",
+            project.name,
+            { showRenameProject = false },
+            { onRenameProject(it); showRenameProject = false }
+        )
+    }
+    if (showExportDialog) {
+        ExportDialog(
+            onDismiss = { showExportDialog = false },
+            onExport = {
+                onExport(it)
+                showExportDialog = false
+            }
+        )
+    }
+    if (showClassificationConsent) {
+        AlertDialog(
+            onDismissRequest = { showClassificationConsent = false },
+            title = { Text("Consentimiento para enviar texto") },
+            text = {
+                Text(
+                    "Se enviarán ${fragments.size} fragmentos del proyecto y sus páginas de origen " +
+                        "al backend configurado para clasificarlos. El backend recibirá el texto original. " +
+                        "La IA no puede proponer texto nuevo en esta operación y nada se guardará " +
+                        "en las áreas hasta que revises y apruebes las asignaciones."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClassificationConsent = false
+                        onClassify()
+                    }
+                ) { Text("Enviar y clasificar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClassificationConsent = false }) { Text("Cancelar") }
+            }
+        )
+    }
+    if (showRecommendationConsent) {
+        AlertDialog(
+            onDismissRequest = { showRecommendationConsent = false },
+            title = { Text("Consentimiento para analizar el proyecto") },
+            text = {
+                Text(
+                    "Se enviarán ${fragments.size} fragmentos de texto original y sus páginas al " +
+                        "backend HTTPS para buscar posibles vacíos. La respuesta solo contendrá " +
+                        "el área, qué podría faltar y por qué; no redactará ni insertará contenido. " +
+                        "¿Autorizas este envío para este análisis?"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRecommendationConsent = false
+                        onAnalyzeRecommendations()
+                    }
+                ) { Text("Enviar y analizar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRecommendationConsent = false }) { Text("Cancelar") }
+            }
+        )
+    }
+    if (classificationState.proposals.isNotEmpty()) {
+        ClassificationReviewDialog(
+            proposals = classificationState.proposals,
+            areas = areas,
+            onAreaSelected = onUpdateClassification,
+            onApply = onApplyClassification,
+            onDismiss = onDiscardClassification
+        )
+    } else {
+        classificationState.message?.let { message ->
+            AlertDialog(
+                onDismissRequest = onClearClassificationMessage,
+                title = { Text("Clasificación") },
+                text = { Text(message) },
+                confirmButton = {
+                    TextButton(onClick = onClearClassificationMessage) { Text("Aceptar") }
+                }
+            )
+        }
+    }
+    fragmentToDelete?.let { fragment ->
+        ConfirmDialog(
+            "Eliminar fragmento",
+            "¿Quieres eliminar este texto?",
+            onDismiss = { fragmentToDelete = null },
+            onConfirm = { onDeleteFragment(fragment); fragmentToDelete = null }
+        )
+    }
+}
+
+@Composable
+private fun FragmentDialog(
+    title: String,
+    initialText: String,
+    initialAreaId: Long?,
+    areas: List<AreaEntity>,
+    onDismiss: () -> Unit,
+    onSave: (Long?, String) -> Unit
+) {
+    var text by remember(initialText) { mutableStateOf(initialText) }
+    var areaId by remember(initialText, initialAreaId) { mutableStateOf(initialAreaId) }
+    var expanded by remember { mutableStateOf(false) }
+    val selectedName = areas.firstOrNull { it.id == areaId }?.name ?: "Sin clasificar"
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Texto") },
+                    modifier = Modifier.fillMaxWidth().height(180.dp),
+                    minLines = 5,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+                )
+                Box {
+                    androidx.compose.material3.OutlinedButton(onClick = { expanded = true }) {
+                        Text("Área: $selectedName")
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Sin clasificar") },
+                            onClick = { areaId = null; expanded = false }
+                        )
+                        areas.forEach { area ->
+                            DropdownMenuItem(
+                                text = { Text(area.name) },
+                                onClick = { areaId = area.id; expanded = false }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(areaId, text) }, enabled = text.isNotBlank()) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun TextEntryDialog(
+    title: String,
+    initialValue: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var value by remember(title, initialValue) { mutableStateOf(initialValue) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                label = { Text("Nombre") },
+                singleLine = true
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(value.trim()) }, enabled = value.isNotBlank()) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun ConfirmDialog(
+    title: String,
+    message: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Eliminar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun SettingsDialog(
+    backendUrl: String,
+    theme: ThemePreference,
+    onDismiss: () -> Unit,
+    onSaveBackendUrl: (String) -> Unit,
+    onSaveTheme: (ThemePreference) -> Unit
+) {
+    var url by remember(backendUrl) { mutableStateOf(backendUrl) }
+    var expanded by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ajustes") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("URL base HTTPS del backend") },
+                    placeholder = { Text("https://servidor.example") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                Text(
+                    "La app añade /v1/classify y /v1/recommendations a esta URL. No guarda claves de IA; " +
+                        "configura las credenciales solo en el backend."
+                )
+                Box {
+                    androidx.compose.material3.OutlinedButton(onClick = { expanded = true }) {
+                        Text("Tema: ${theme.label}")
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        ThemePreference.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.label) },
+                                onClick = {
+                                    onSaveTheme(option)
+                                    expanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSaveBackendUrl(url)
+                    onDismiss()
+                }
+            ) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } }
+    )
+}
+
+@Composable
+private fun ClassificationReviewDialog(
+    proposals: List<ClassificationProposal>,
+    areas: List<AreaEntity>,
+    onAreaSelected: (String, Long?) -> Unit,
+    onApply: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var expandedBlockId by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Revisar clasificación") },
+        text = {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(proposals, key = { it.blockId }) { proposal ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            proposal.sourcePage?.let { page ->
+                                Text("Página $page", style = MaterialTheme.typography.labelSmall)
+                            }
+                            Text(proposal.text, maxLines = 5, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Confianza: ${(proposal.confidence * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Box {
+                                val selectedArea = areas.firstOrNull { it.id == proposal.areaId }?.name
+                                    ?: "Sin clasificar"
+                                androidx.compose.material3.OutlinedButton(
+                                    onClick = {
+                                        expandedBlockId =
+                                            if (expandedBlockId == proposal.blockId) null else proposal.blockId
+                                    }
+                                ) {
+                                    Text("Área: $selectedArea")
+                                }
+                                DropdownMenu(
+                                    expanded = expandedBlockId == proposal.blockId,
+                                    onDismissRequest = { expandedBlockId = null }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Sin clasificar") },
+                                        onClick = {
+                                            onAreaSelected(proposal.blockId, null)
+                                            expandedBlockId = null
+                                        }
+                                    )
+                                    areas.forEach { area ->
+                                        DropdownMenuItem(
+                                            text = { Text(area.name) },
+                                            onClick = {
+                                                onAreaSelected(proposal.blockId, area.id)
+                                                expandedBlockId = null
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onApply) { Text("Aplicar asignaciones") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Descartar propuestas") }
+        }
+    )
+}
+
+@Composable
+private fun ConnectionsContent(
+    modifier: Modifier,
+    connections: List<ConnectionEntity>,
+    fragments: List<FragmentEntity>,
+    areas: List<AreaEntity>,
+    onEdit: (ConnectionEntity) -> Unit,
+    onDelete: (ConnectionEntity) -> Unit
+) {
+    Column(modifier.padding(top = 12.dp)) {
+        Text(
+            "Relaciona fragmentos para ver cómo se conectan los elementos de tu historia.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Spacer(Modifier.height(12.dp))
+        if (connections.isEmpty()) {
+            Text(
+                "Aún no hay conexiones. Usa el botón + para enlazar dos fragmentos.",
+                style = MaterialTheme.typography.bodyLarge
+            )
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(connections, key = { it.id }) { connection ->
+                    val source = fragments.firstOrNull { it.id == connection.sourceFragmentId }
+                    val target = fragments.firstOrNull { it.id == connection.targetFragmentId }
+                    if (source != null && target != null) {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    connection.label.ifBlank { "Conexión" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "${areas.firstOrNull { it.id == source.areaId }?.name ?: "Sin clasificar"} · " +
+                                        source.text.replace(Regex("\\s+"), " ").take(90),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text("↓", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    "${areas.firstOrNull { it.id == target.areaId }?.name ?: "Sin clasificar"} · " +
+                                        target.text.replace(Regex("\\s+"), " ").take(90),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Row(Modifier.align(Alignment.End)) {
+                                    TextButton(onClick = { onEdit(connection) }) { Text("Editar relación") }
+                                    TextButton(onClick = { onDelete(connection) }) { Text("Eliminar") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewConnectionDialog(
+    fragments: List<FragmentEntity>,
+    areas: List<AreaEntity>,
+    onDismiss: () -> Unit,
+    onCreate: (Long, Long, String) -> Unit
+) {
+    var sourceFragmentId by remember { mutableStateOf<Long?>(null) }
+    var targetFragmentId by remember { mutableStateOf<Long?>(null) }
+    var label by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Crear conexión") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Elige dos fragmentos. La etiqueta es opcional, por ejemplo: «vive en» o «pertenece a».")
+                FragmentPicker(
+                    title = "Desde",
+                    fragments = fragments,
+                    areas = areas,
+                    selectedFragmentId = sourceFragmentId,
+                    onSelect = { sourceFragmentId = it }
+                )
+                FragmentPicker(
+                    title = "Relacionado con",
+                    fragments = fragments,
+                    areas = areas,
+                    selectedFragmentId = targetFragmentId,
+                    onSelect = { targetFragmentId = it }
+                )
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { if (it.length <= 80) label = it },
+                    label = { Text("Tipo de relación (opcional)") },
+                    supportingText = { Text("${label.length}/80") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (fragments.size < 2) {
+                    Text("Necesitas al menos dos fragmentos guardados para crear una conexión.")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val source = sourceFragmentId
+                    val target = targetFragmentId
+                    if (source != null && target != null && source != target) {
+                        onCreate(source, target, label.trim())
+                    }
+                },
+                enabled = sourceFragmentId != null &&
+                    targetFragmentId != null &&
+                    sourceFragmentId != targetFragmentId
+            ) { Text("Guardar conexión") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun FragmentPicker(
+    title: String,
+    fragments: List<FragmentEntity>,
+    areas: List<AreaEntity>,
+    selectedFragmentId: Long?,
+    onSelect: (Long) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedFragment = fragments.firstOrNull { it.id == selectedFragmentId }
+    val selectedText = selectedFragment?.let { fragment ->
+        val areaName = areas.firstOrNull { it.id == fragment.areaId }?.name ?: "Sin clasificar"
+        "$areaName · ${fragment.text.replace(Regex("\\s+"), " ").take(42)}"
+    } ?: "Selecciona un fragmento"
+
+    Box {
+        androidx.compose.material3.OutlinedButton(
+            onClick = { expanded = true },
+            enabled = fragments.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("$title: $selectedText", maxLines = 2)
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 300.dp)
+        ) {
+            fragments.forEach { fragment ->
+                val areaName = areas.firstOrNull { it.id == fragment.areaId }?.name ?: "Sin clasificar"
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            "$areaName · ${fragment.text.replace(Regex("\\s+"), " ").take(72)}",
+                            maxLines = 2
+                        )
+                    },
+                    onClick = {
+                        onSelect(fragment.id)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditConnectionLabelDialog(
+    connection: ConnectionEntity,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var label by remember(connection.id) { mutableStateOf(connection.label) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Editar relación") },
+        text = {
+            OutlinedTextField(
+                value = label,
+                onValueChange = { if (it.length <= 80) label = it },
+                label = { Text("Tipo de relación (opcional)") },
+                supportingText = { Text("${label.length}/80") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = { TextButton(onClick = { onSave(label.trim()) }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun RecommendationsContent(
+                                        modifier: Modifier,
+                                        recommendations: List<RecommendationEntity>,
+                                        areas: List<AreaEntity>,
+                                        analysisState: RecommendationAnalysisUiState,
+                                        backendConfigured: Boolean,
+                                        onAnalyze: () -> Unit,
+                                        onClearMessage: () -> Unit,
+                                        onUpdateStatus: (List<RecommendationEntity>, RecommendationStatus) -> Unit,
+                                        onComplete: (RecommendationEntity, Long?, String) -> Unit
+                                    ) {
+                                        var selectedStatus by remember { mutableStateOf(RecommendationStatus.PENDING) }
+                                        var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
+                                        var recommendationToComplete by remember { mutableStateOf<RecommendationEntity?>(null) }
+                                        val visible = recommendations.filter {
+                                            RecommendationStatus.fromStoredValue(it.status) == selectedStatus
+                                        }
+                                        val selected = visible.filter { it.id in selectedIds }
+
+                                        Column(modifier.padding(top = 12.dp)) {
+                                            Button(
+                                                onClick = onAnalyze,
+                                                enabled = backendConfigured && !analysisState.isRunning,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text("Analizar vacíos con IA")
+                                            }
+                                            if (!backendConfigured) {
+                                                Text(
+                                                    "Configura una URL HTTPS del backend en Ajustes para analizar el proyecto.",
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            }
+                                            if (analysisState.isRunning) {
+                                                LinearProgressIndicator(
+                                                    progress = {
+                                                        if (analysisState.totalBatches == 0) 0f
+                                                        else (analysisState.completedBatches.toFloat() / analysisState.totalBatches)
+                                                            .coerceIn(0f, 1f)
+                                                    },
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                                Text(
+                                                    "Analizando bloque ${analysisState.completedBatches} de ${analysisState.totalBatches}…",
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            }
+                                            Row(
+                                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                RecommendationStatus.entries.forEach { status ->
+                                                    AssistChip(
+                                                        onClick = {
+                                                            selectedStatus = status
+                                                            selectedIds = emptySet()
+                                                        },
+                                                        label = {
+                                                            val count = recommendations.count {
+                                                                RecommendationStatus.fromStoredValue(it.status) == status
+                                                            }
+                                                            Text("${status.label} ($count)")
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                            if (selected.isNotEmpty()) {
+                                                Row(
+                                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    when (selectedStatus) {
+                                                        RecommendationStatus.PENDING -> {
+                                                            TextButton(onClick = {
+                                                                onUpdateStatus(selected, RecommendationStatus.SNOOZED)
+                                                                selectedIds = emptySet()
+                                                            }) { Text("Posponer seleccionadas") }
+                                                            TextButton(onClick = {
+                                                                onUpdateStatus(selected, RecommendationStatus.DELETED)
+                                                                selectedIds = emptySet()
+                                                            }) { Text("Eliminar seleccionadas") }
+                                                        }
+                                                        RecommendationStatus.SNOOZED -> {
+                                                            TextButton(onClick = {
+                                                                onUpdateStatus(selected, RecommendationStatus.PENDING)
+                                                                selectedIds = emptySet()
+                                                            }) { Text("Reactivar seleccionadas") }
+                                                            TextButton(onClick = {
+                                                                onUpdateStatus(selected, RecommendationStatus.DELETED)
+                                                                selectedIds = emptySet()
+                                                            }) { Text("Eliminar seleccionadas") }
+                                                        }
+                                                        RecommendationStatus.DELETED -> {
+                                                            TextButton(onClick = {
+                                                                onUpdateStatus(selected, RecommendationStatus.PENDING)
+                                                                selectedIds = emptySet()
+                                                            }) { Text("Recuperar seleccionadas") }
+                                                        }
+                                                        RecommendationStatus.COMPLETED -> Unit
+                                                    }
+                                                }
+                                            }
+                                            if (visible.isEmpty()) {
+                                                Text(
+                                                    when (selectedStatus) {
+                                                        RecommendationStatus.PENDING -> "No hay recomendaciones pendientes."
+                                                        RecommendationStatus.SNOOZED -> "No hay recomendaciones pospuestas."
+                                                        RecommendationStatus.DELETED -> "No hay recomendaciones eliminadas."
+                                                        RecommendationStatus.COMPLETED -> "Aún no has completado recomendaciones."
+                                                    },
+                                                    modifier = Modifier.padding(top = 16.dp)
+                                                )
+                                            } else {
+                                                LazyColumn(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    items(visible, key = { it.id }) { recommendation ->
+                                                        Card(Modifier.fillMaxWidth()) {
+                                                            Row(
+                                                                Modifier.fillMaxWidth().padding(10.dp),
+                                                                verticalAlignment = Alignment.Top
+                                                            ) {
+                                                                Checkbox(
+                                                                    checked = recommendation.id in selectedIds,
+                                                                    onCheckedChange = { checked ->
+                                                                        selectedIds = if (checked) {
+                                                                            selectedIds + recommendation.id
+                                                                        } else {
+                                                                            selectedIds - recommendation.id
+                                                                        }
+                                                                    }
+                                                                )
+                                                                Column(
+                                                                    Modifier.weight(1f).padding(top = 8.dp),
+                                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        areas.firstOrNull { it.id == recommendation.areaId }?.name
+                                                                            ?: "Sin clasificar",
+                                                                        style = MaterialTheme.typography.labelLarge,
+                                                                        fontWeight = FontWeight.SemiBold
+                                                                    )
+                                                                    Text(recommendation.whatMissing, style = MaterialTheme.typography.titleSmall)
+                                                                    Text(recommendation.why, style = MaterialTheme.typography.bodyMedium)
+                                                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                                        when (selectedStatus) {
+                                                                            RecommendationStatus.PENDING -> {
+                                                                                TextButton(onClick = { recommendationToComplete = recommendation }) {
+                                                                                    Text("Completar")
+                                                                                }
+                                                                                TextButton(onClick = {
+                                                                                    onUpdateStatus(listOf(recommendation), RecommendationStatus.SNOOZED)
+                                                                                }) { Text("Posponer") }
+                                                                                TextButton(onClick = {
+                                                                                    onUpdateStatus(listOf(recommendation), RecommendationStatus.DELETED)
+                                                                                }) { Text("Eliminar") }
+                                                                            }
+                                                                            RecommendationStatus.SNOOZED -> {
+                                                                                TextButton(onClick = { recommendationToComplete = recommendation }) {
+                                                                                    Text("Completar")
+                                                                                }
+                                                                                TextButton(onClick = {
+                                                                                    onUpdateStatus(listOf(recommendation), RecommendationStatus.PENDING)
+                                                                                }) { Text("Reactivar") }
+                                                                                TextButton(onClick = {
+                                                                                    onUpdateStatus(listOf(recommendation), RecommendationStatus.DELETED)
+                                                                                }) { Text("Eliminar") }
+                                                                            }
+                                                                            RecommendationStatus.DELETED -> {
+                                                                                TextButton(onClick = {
+                                                                                    onUpdateStatus(listOf(recommendation), RecommendationStatus.PENDING)
+                                                                                }) { Text("Recuperar") }
+                                                                            }
+                                                                            RecommendationStatus.COMPLETED -> {
+                                                                                Text("Completada", style = MaterialTheme.typography.labelMedium)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        analysisState.message?.let { message ->
+                                            AlertDialog(
+                                                onDismissRequest = onClearMessage,
+                                                title = { Text("Análisis de recomendaciones") },
+                                                text = { Text(message) },
+                                                confirmButton = {
+                                                    TextButton(onClick = onClearMessage) { Text("Aceptar") }
+                                                }
+                                            )
+                                        }
+                                        recommendationToComplete?.let { recommendation ->
+                                            CompleteRecommendationDialog(
+                                                recommendation = recommendation,
+                                                areas = areas,
+                                                onDismiss = { recommendationToComplete = null },
+                                                onSave = { areaId, text ->
+                                                    onComplete(recommendation, areaId, text)
+                                                    recommendationToComplete = null
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    @Composable
+                                    private fun CompleteRecommendationDialog(
+                                        recommendation: RecommendationEntity,
+                                        areas: List<AreaEntity>,
+                                        onDismiss: () -> Unit,
+                                        onSave: (Long?, String) -> Unit
+                                    ) {
+                                        var text by remember(recommendation.id) { mutableStateOf("") }
+                                        var areaId by remember(recommendation.id) { mutableStateOf(recommendation.areaId) }
+                                        var expanded by remember { mutableStateOf(false) }
+                                        val selectedArea = areas.firstOrNull { it.id == areaId }?.name ?: "Sin clasificar"
+
+                                        AlertDialog(
+                                            onDismissRequest = onDismiss,
+                                            title = { Text("Completar recomendación") },
+                                            text = {
+                                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Text(recommendation.whatMissing)
+                                                    Text(
+                                                        "Escribe y revisa el contenido que quieres añadir; no se insertará nada automáticamente.",
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                    OutlinedTextField(
+                                                        value = text,
+                                                        onValueChange = { text = it },
+                                                        label = { Text("Texto que quieres guardar") },
+                                                        modifier = Modifier.fillMaxWidth().height(170.dp),
+                                                        minLines = 4,
+                                                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+                                                    )
+                                                    Box {
+                                                        androidx.compose.material3.OutlinedButton(onClick = { expanded = true }) {
+                                                            Text("Área: $selectedArea")
+                                                        }
+                                                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                                            DropdownMenuItem(
+                                                                text = { Text("Sin clasificar") },
+                                                                onClick = { areaId = null; expanded = false }
+                                                            )
+                                                            areas.forEach { area ->
+                                                                DropdownMenuItem(
+                                                                    text = { Text(area.name) },
+                                                                    onClick = { areaId = area.id; expanded = false }
+                                                                )
+                                                            }
+
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            confirmButton = {
+                                                TextButton(
+                                                    onClick = { onSave(areaId, text) },
+                                                    enabled = text.isNotBlank()
+                                                ) { Text("Guardar en el proyecto") }
+                                            },
+                                            dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+                                        )
+                                    }
+
+@Composable
+private fun ExportDialog(
+    onDismiss: () -> Unit,
+    onExport: (ExportFormat) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Exportar proyecto") },
+        text = { Text("Elige el formato. El archivo incluirá todas las áreas y sus fragmentos ordenados.") },
+        confirmButton = {
+            Row {
+                TextButton(onClick = { onExport(ExportFormat.PDF) }) { Text("PDF") }
+                TextButton(onClick = { onExport(ExportFormat.DOCX) }) { Text("DOCX") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
