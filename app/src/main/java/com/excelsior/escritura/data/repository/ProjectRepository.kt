@@ -158,13 +158,19 @@ class ProjectRepository(private val database: AppDatabase) {
         require(dao.getArea(areaId)?.projectId == fragment.projectId) {
             "El área seleccionada no pertenece a este proyecto."
         }
-        dao.insertFragmentArea(FragmentAreaEntity(fragmentId = fragmentId, areaId = areaId))
+        if (areaId !in dao.getAssignedAreaIds(fragmentId)) {
+            saveFragmentVersion(fragment)
+            dao.insertFragmentArea(FragmentAreaEntity(fragmentId = fragmentId, areaId = areaId))
+        }
         touchProject(fragment.projectId)
     }
 
     suspend fun removeFragmentFromArea(fragmentId: Long, areaId: Long) {
         val fragment = requireNotNull(dao.getFragment(fragmentId))
-        dao.deleteFragmentArea(fragmentId, areaId)
+        if (areaId in dao.getAssignedAreaIds(fragmentId)) {
+            saveFragmentVersion(fragment)
+            dao.deleteFragmentArea(fragmentId, areaId)
+        }
         touchProject(fragment.projectId)
     }
 
@@ -174,13 +180,19 @@ class ProjectRepository(private val database: AppDatabase) {
         require(topic.projectId == fragment.projectId) {
             "El tema seleccionado no pertenece a este proyecto."
         }
-        dao.insertFragmentTopic(FragmentTopicEntity(fragmentId = fragmentId, topicId = topicId))
+        if (topicId !in dao.getAssignedTopicIds(fragmentId)) {
+            saveFragmentVersion(fragment)
+            dao.insertFragmentTopic(FragmentTopicEntity(fragmentId = fragmentId, topicId = topicId))
+        }
         touchProject(fragment.projectId)
     }
 
     suspend fun removeFragmentFromTopic(fragmentId: Long, topicId: Long) {
         val fragment = requireNotNull(dao.getFragment(fragmentId))
-        dao.deleteFragmentTopic(fragmentId, topicId)
+        if (topicId in dao.getAssignedTopicIds(fragmentId)) {
+            saveFragmentVersion(fragment)
+            dao.deleteFragmentTopic(fragmentId, topicId)
+        }
         touchProject(fragment.projectId)
     }
 
@@ -195,13 +207,19 @@ class ProjectRepository(private val database: AppDatabase) {
 
     suspend fun assignTag(fragmentId: Long, tagId: Long) {
         val fragment = requireNotNull(dao.getFragment(fragmentId))
-        dao.insertFragmentTag(FragmentTagEntity(fragmentId = fragmentId, tagId = tagId))
+        if (tagId !in dao.getAssignedTagIds(fragmentId)) {
+            saveFragmentVersion(fragment)
+            dao.insertFragmentTag(FragmentTagEntity(fragmentId = fragmentId, tagId = tagId))
+        }
         touchProject(fragment.projectId)
     }
 
     suspend fun removeTag(fragmentId: Long, tagId: Long) {
         val fragment = requireNotNull(dao.getFragment(fragmentId))
-        dao.deleteFragmentTag(fragmentId, tagId)
+        if (tagId in dao.getAssignedTagIds(fragmentId)) {
+            saveFragmentVersion(fragment)
+            dao.deleteFragmentTag(fragmentId, tagId)
+        }
         touchProject(fragment.projectId)
     }
 
@@ -240,6 +258,27 @@ class ProjectRepository(private val database: AppDatabase) {
                 updatedAt = System.currentTimeMillis()
             )
         )
+        dao.deleteFragmentAreas(current.id)
+        dao.deleteFragmentTopics(current.id)
+        dao.deleteFragmentTags(current.id)
+        version.assignedAreaIds.toLongIdList().forEach { areaId ->
+            dao.insertFragmentArea(FragmentAreaEntity(fragmentId = current.id, areaId = areaId))
+        }
+        version.assignedTopicIds.toLongIdList().forEach { topicId ->
+            dao.insertFragmentTopic(FragmentTopicEntity(fragmentId = current.id, topicId = topicId))
+        }
+        version.assignedTagIds.toLongIdList().forEach { tagId ->
+            dao.insertFragmentTag(FragmentTagEntity(fragmentId = current.id, tagId = tagId))
+        }
+        version.spawnedFragmentIds.toLongIdList().forEach { spawnedId ->
+            dao.getFragment(spawnedId)?.let { dao.deleteFragment(it) }
+        }
+        val mergedFragmentIds = version.mergedFragmentIds.toLongIdList().toSet()
+        dao.getAllProjectFragments(current.projectId)
+            .filter { it.mergedIntoFragmentId == current.id || it.id in mergedFragmentIds }
+            .forEach { child ->
+                dao.updateFragment(child.copy(mergedIntoFragmentId = child.id.takeIf { it in mergedFragmentIds }))
+            }
         dao.deleteFragmentVersion(version)
         trimFragmentHistory(current.id)
         touchProject(current.projectId)
@@ -249,7 +288,13 @@ class ProjectRepository(private val database: AppDatabase) {
         dao.getFragmentVersions(fragmentId).drop(MAX_FRAGMENT_VERSIONS).forEach { dao.deleteFragmentVersion(it) }
     }
 
-    private fun FragmentEntity.toVersion() = FragmentVersionEntity(
+    private suspend fun saveFragmentVersion(fragment: FragmentEntity): Long {
+        val versionId = dao.insertFragmentVersion(fragment.toVersion())
+        trimFragmentHistory(fragment.id)
+        return versionId
+    }
+
+    private suspend fun FragmentEntity.toVersion() = FragmentVersionEntity(
         fragmentId = id,
         title = title,
         text = text,
@@ -261,8 +306,15 @@ class ProjectRepository(private val database: AppDatabase) {
         priority = priority,
         isFavorite = isFavorite,
         customFields = customFields,
+        assignedAreaIds = dao.getAssignedAreaIds(id).joinToString(","),
+        assignedTopicIds = dao.getAssignedTopicIds(id).joinToString(","),
+        assignedTagIds = dao.getAssignedTagIds(id).joinToString(","),
+        mergedFragmentIds = dao.getMergedFragments(id).joinToString(",") { it.id.toString() },
+        spawnedFragmentIds = "",
         savedAt = System.currentTimeMillis()
     )
+
+    private fun String.toLongIdList(): List<Long> = split(',').mapNotNull { it.toLongOrNull() }
 
     private fun FragmentEntity.versionedContent() = listOf(
         title, text, areaId, sourcePage, contentHash, status, priority, isFavorite, customFields
@@ -276,6 +328,7 @@ class ProjectRepository(private val database: AppDatabase) {
             val original = requireNotNull(dao.getFragment(fragmentId)) {
                 "No se encontró el fragmento que quieres dividir."
             }
+            val versionId = saveFragmentVersion(original)
             dao.updateFragment(original.copy(text = firstText.trim(), contentHash = null, updatedAt = System.currentTimeMillis()))
             val nextOrder = (dao.getLastFragmentOrder(original.projectId) ?: original.sortOrder) + 1
             val newId = dao.insertFragment(
@@ -288,6 +341,7 @@ class ProjectRepository(private val database: AppDatabase) {
                     contentHash = null
                 )
             )
+            dao.getFragmentVersion(versionId)?.let { dao.updateFragmentVersion(it.copy(spawnedFragmentIds = newId.toString())) }
             dao.getAssignedAreaIds(fragmentId).forEach { areaId ->
                 dao.insertFragmentArea(FragmentAreaEntity(fragmentId = newId, areaId = areaId))
             }
@@ -306,6 +360,8 @@ class ProjectRepository(private val database: AppDatabase) {
         val primary = requireNotNull(dao.getFragment(primaryId)) { "No se encontró el primer fragmento." }
         val secondary = requireNotNull(dao.getFragment(secondaryId)) { "No se encontró el segundo fragmento." }
         require(primary.projectId == secondary.projectId) { "Los fragmentos deben pertenecer al mismo proyecto." }
+        require(secondary.mergedIntoFragmentId == null) { "Ese fragmento ya está unido a otro." }
+        saveFragmentVersion(primary)
         val mergedText = listOf(primary.text.trim(), secondary.text.trim()).filter { it.isNotBlank() }.joinToString("\n\n")
         dao.updateFragment(
             primary.copy(
@@ -331,19 +387,7 @@ class ProjectRepository(private val database: AppDatabase) {
         dao.getAssignedTagIds(secondaryId).forEach { tagId ->
             dao.insertFragmentTag(FragmentTagEntity(fragmentId = primaryId, tagId = tagId))
         }
-        dao.getConnectionsForFragment(secondaryId).forEach { connection ->
-            val sourceId = if (connection.sourceFragmentId == secondaryId) primaryId else connection.sourceFragmentId
-            val targetId = if (connection.targetFragmentId == secondaryId) primaryId else connection.targetFragmentId
-            if (sourceId != targetId) {
-                dao.insertConnectionIgnoringConflict(connection.copy(
-                    id = 0,
-                    sourceFragmentId = sourceId,
-                    targetFragmentId = targetId
-                ))
-            }
-            dao.deleteConnection(connection)
-        }
-        dao.deleteFragment(secondary)
+        dao.updateFragment(secondary.copy(mergedIntoFragmentId = primaryId))
         touchProject(primary.projectId)
     }
 
@@ -481,6 +525,7 @@ class ProjectRepository(private val database: AppDatabase) {
         var nextOrder = 0
         originalFragments.sortedBy { it.sortOrder }.forEach { original ->
             val segments = groupedProposals.getValue(original.id).sortedBy { it.segmentOrder }
+            val versionId = saveFragmentVersion(original)
             if (segments.size == 1 && segments.single().text == original.text) {
                 dao.updateFragment(
                     original.copy(
@@ -490,19 +535,34 @@ class ProjectRepository(private val database: AppDatabase) {
                     )
                 )
             } else {
-                dao.deleteFragment(original)
-                segments.forEach { segment ->
-                    dao.insertFragment(
-                        original.copy(
-                            id = 0,
-                            areaId = segment.areaId,
-                            text = segment.text,
-                            sourcePage = original.sourcePage,
-                            sortOrder = nextOrder++,
-                            updatedAt = System.currentTimeMillis(),
-                            contentHash = null
-                        )
-                    )
+                val areaIds = dao.getAssignedAreaIds(original.id)
+                val topicIds = dao.getAssignedTopicIds(original.id)
+                val tagIds = dao.getAssignedTagIds(original.id)
+                val first = segments.first()
+                dao.updateFragment(original.copy(
+                    areaId = first.areaId,
+                    text = first.text,
+                    sortOrder = nextOrder++,
+                    updatedAt = System.currentTimeMillis(),
+                    contentHash = null
+                ))
+                val spawnedIds = segments.drop(1).map { segment ->
+                    val spawnedId = dao.insertFragment(original.copy(
+                        id = 0,
+                        areaId = segment.areaId,
+                        text = segment.text,
+                        sourcePage = original.sourcePage,
+                        sortOrder = nextOrder++,
+                        updatedAt = System.currentTimeMillis(),
+                        contentHash = null
+                    ))
+                    areaIds.forEach { dao.insertFragmentArea(FragmentAreaEntity(fragmentId = spawnedId, areaId = it)) }
+                    topicIds.forEach { dao.insertFragmentTopic(FragmentTopicEntity(fragmentId = spawnedId, topicId = it)) }
+                    tagIds.forEach { dao.insertFragmentTag(FragmentTagEntity(fragmentId = spawnedId, tagId = it)) }
+                    spawnedId
+                }
+                dao.getFragmentVersion(versionId)?.let {
+                    dao.updateFragmentVersion(it.copy(spawnedFragmentIds = spawnedIds.joinToString(",")))
                 }
             }
         }

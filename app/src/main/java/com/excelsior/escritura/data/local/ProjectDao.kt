@@ -61,11 +61,17 @@ interface ProjectDao {
     @Delete
     suspend fun deleteTopic(topic: TopicEntity)
 
-    @Query("SELECT * FROM fragments WHERE projectId = :projectId ORDER BY sortOrder, id")
+    @Query("SELECT * FROM fragments WHERE projectId = :projectId AND mergedIntoFragmentId IS NULL ORDER BY sortOrder, id")
     fun observeFragments(projectId: Long): Flow<List<FragmentEntity>>
 
-    @Query("SELECT * FROM fragments WHERE projectId = :projectId ORDER BY sortOrder, id")
+    @Query("SELECT * FROM fragments WHERE projectId = :projectId AND mergedIntoFragmentId IS NULL ORDER BY sortOrder, id")
     suspend fun getFragments(projectId: Long): List<FragmentEntity>
+
+    @Query("SELECT * FROM fragments WHERE mergedIntoFragmentId = :fragmentId ORDER BY id")
+    suspend fun getMergedFragments(fragmentId: Long): List<FragmentEntity>
+
+    @Query("SELECT * FROM fragments WHERE projectId = :projectId ORDER BY sortOrder, id")
+    suspend fun getAllProjectFragments(projectId: Long): List<FragmentEntity>
 
     @Query("SELECT * FROM fragments WHERE id = :fragmentId LIMIT 1")
     suspend fun getFragment(fragmentId: Long): FragmentEntity?
@@ -95,7 +101,10 @@ interface ProjectDao {
     suspend fun getFragmentVersion(versionId: Long): FragmentVersionEntity?
 
     @Insert
-    suspend fun insertFragmentVersion(version: FragmentVersionEntity)
+    suspend fun insertFragmentVersion(version: FragmentVersionEntity): Long
+
+    @Update
+    suspend fun updateFragmentVersion(version: FragmentVersionEntity)
 
     @Delete
     suspend fun deleteFragmentVersion(version: FragmentVersionEntity)
@@ -115,6 +124,9 @@ interface ProjectDao {
     @Query("DELETE FROM fragment_areas WHERE fragmentId = :fragmentId AND areaId = :areaId")
     suspend fun deleteFragmentArea(fragmentId: Long, areaId: Long)
 
+    @Query("DELETE FROM fragment_areas WHERE fragmentId = :fragmentId")
+    suspend fun deleteFragmentAreas(fragmentId: Long)
+
     @Query("SELECT * FROM fragment_topics WHERE fragmentId IN (SELECT id FROM fragments WHERE projectId = :projectId)")
     fun observeFragmentTopics(projectId: Long): Flow<List<FragmentTopicEntity>>
 
@@ -126,6 +138,9 @@ interface ProjectDao {
 
     @Query("DELETE FROM fragment_topics WHERE fragmentId = :fragmentId AND topicId = :topicId")
     suspend fun deleteFragmentTopic(fragmentId: Long, topicId: Long)
+
+    @Query("DELETE FROM fragment_topics WHERE fragmentId = :fragmentId")
+    suspend fun deleteFragmentTopics(fragmentId: Long)
 
     @Query("SELECT * FROM tags WHERE projectId = :projectId ORDER BY name")
     fun observeTags(projectId: Long): Flow<List<TagEntity>>
@@ -150,6 +165,9 @@ interface ProjectDao {
 
     @Query("DELETE FROM fragment_tags WHERE fragmentId = :fragmentId AND tagId = :tagId")
     suspend fun deleteFragmentTag(fragmentId: Long, tagId: Long)
+
+    @Query("DELETE FROM fragment_tags WHERE fragmentId = :fragmentId")
+    suspend fun deleteFragmentTags(fragmentId: Long)
 
     @Query("SELECT * FROM connections WHERE projectId = :projectId ORDER BY createdAt DESC, id DESC")
     fun observeConnections(projectId: Long): Flow<List<ConnectionEntity>>

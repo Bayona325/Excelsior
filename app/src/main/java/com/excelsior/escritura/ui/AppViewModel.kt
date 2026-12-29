@@ -67,6 +67,11 @@ class AppViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemePreference.SYSTEM)
     val fontScale: StateFlow<Float> = preferences.fontScale
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 1f)
+    private val selectedProjectType = MutableStateFlow<ProjectType?>(null)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val projectTemplateFields: StateFlow<List<String>> = selectedProjectType
+        .flatMapLatest { type -> if (type == null) flowOf(emptyList()) else preferences.projectTemplateFields(type) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val projects: StateFlow<List<ProjectEntity>> = repository.observeProjects()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -145,11 +150,13 @@ class AppViewModel(
 
     fun openProject(project: ProjectEntity) {
         selectedProjectId.value = project.id
+        selectedProjectType.value = ProjectType.fromStoredValue(project.type)
         runDatabaseAction { repository.ensureStandardAreas(project.id) }
     }
 
     fun closeProject() {
         selectedProjectId.value = null
+        selectedProjectType.value = null
         selectedHistoryFragmentId.value = null
     }
 
@@ -239,9 +246,9 @@ class AppViewModel(
         }
     }
 
-    fun saveProjectTemplate(type: ProjectType, areaNames: List<String>) = viewModelScope.launch {
+    fun saveProjectTemplate(type: ProjectType, areaNames: List<String>, fieldNames: List<String>) = viewModelScope.launch {
         try {
-            preferences.saveProjectTemplate(type, areaNames)
+            preferences.saveProjectTemplate(type, areaNames, fieldNames)
         } catch (error: IOException) {
             _errorMessage.value = error.localizedMessage ?: "No se pudo guardar la plantilla."
         }

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
@@ -120,6 +122,7 @@ fun EscrituraApp(viewModel: AppViewModel) {
     val backendUrl by viewModel.backendUrl.collectAsStateWithLifecycle()
     val theme by viewModel.theme.collectAsStateWithLifecycle()
     val fontScale by viewModel.fontScale.collectAsStateWithLifecycle()
+    val projectTemplateFields by viewModel.projectTemplateFields.collectAsStateWithLifecycle()
     var activeProject by remember { mutableStateOf<ProjectEntity?>(null) }
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val projectId = activeProject?.id
@@ -199,6 +202,7 @@ fun EscrituraApp(viewModel: AppViewModel) {
             tags = tags,
             fragmentTags = fragmentTags,
             fragmentVersions = fragmentVersions,
+            templateFields = projectTemplateFields,
             backendUrl = backendUrl,
             onBack = {
                 activeProject = null
@@ -420,16 +424,22 @@ private fun ProjectsScreen(
 private fun ProjectTemplateDialog(
     projectType: ProjectType,
     initialAreas: List<String>,
+    initialFieldNames: List<String>,
     onDismiss: () -> Unit,
-    onSave: (List<String>) -> Unit
+    onSave: (List<String>, List<String>) -> Unit
 ) {
     var text by remember(projectType, initialAreas) { mutableStateOf(initialAreas.joinToString("\n")) }
+    var fieldText by remember(projectType, initialFieldNames) { mutableStateOf(initialFieldNames.joinToString("\n")) }
     val names = text.lines().map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    val fields = fieldText.lines().map { it.trim() }.filter { it.isNotBlank() }.distinct()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Plantilla · ${projectType.label}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text("Edita una área por línea. Se usará al crear proyectos nuevos de este tipo.")
                 OutlinedTextField(
                     value = text,
@@ -438,10 +448,19 @@ private fun ProjectTemplateDialog(
                     modifier = Modifier.fillMaxWidth().height(240.dp),
                     minLines = 8
                 )
+                Text("Campos personalizados sugeridos en cada ficha nueva")
+                OutlinedTextField(
+                    value = fieldText,
+                    onValueChange = { fieldText = it },
+                    label = { Text("Un nombre de campo por línea") },
+                    placeholder = { Text("Motivación\nDescripción\nObjetivo") },
+                    modifier = Modifier.fillMaxWidth().height(140.dp),
+                    minLines = 4
+                )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(names) }, enabled = names.isNotEmpty()) { Text("Guardar plantilla") }
+            TextButton(onClick = { onSave(names, fields) }, enabled = names.isNotEmpty()) { Text("Guardar plantilla") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
@@ -507,11 +526,12 @@ private fun ProjectEditorScreen(
     tags: List<TagEntity>,
     fragmentTags: List<FragmentTagEntity>,
     fragmentVersions: List<FragmentVersionEntity>,
+    templateFields: List<String>,
     backendUrl: String,
     onBack: () -> Unit,
     onRenameProject: (String) -> Unit,
     onCreateArea: (String) -> Unit,
-    onSaveTemplate: (ProjectType, List<String>) -> Unit,
+    onSaveTemplate: (ProjectType, List<String>, List<String>) -> Unit,
     onCreateTopic: (Long, Long?, String) -> Unit,
     onCreateTag: (String) -> Unit,
     onAssignFragmentArea: (Long, Long) -> Unit,
@@ -675,7 +695,7 @@ private fun ProjectEditorScreen(
                     }
                 }
             }
-            Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 16.dp)) {
+            Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 16.dp).animateContentSize()) {
             if (importState.isImporting) {
                 LinearProgressIndicator(
                     progress = {
@@ -873,7 +893,7 @@ private fun ProjectEditorScreen(
                                 items(visibleFragments, key = { it.id }) { fragment ->
                                     Card(
                                         onClick = { selectedFragmentId = fragment.id },
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().animateContentSize(),
                                         colors = CardDefaults.cardColors(
                                             containerColor = if (detailFragment?.id == fragment.id) MaterialTheme.colorScheme.secondaryContainer
                                             else MaterialTheme.colorScheme.surface
@@ -1056,7 +1076,7 @@ private fun ProjectEditorScreen(
             initialStatus = editing?.status ?: "IDEA",
             initialPriority = editing?.priority ?: 0,
             initialFavorite = editing?.isFavorite ?: false,
-            initialCustomFields = editing?.customFields.orEmpty(),
+            initialCustomFields = editing?.customFields ?: templateFields.joinToString("\n") { "$it: " },
             historyCount = if (editing == null) 0 else fragmentVersions.size,
             onShowHistory = {
                 editing?.let { onOpenFragmentHistory(it.id); showFragmentHistory = true }
@@ -1119,9 +1139,10 @@ private fun ProjectEditorScreen(
         ProjectTemplateDialog(
             projectType = ProjectType.fromStoredValue(project.type),
             initialAreas = areas.map { it.name },
+            initialFieldNames = templateFields,
             onDismiss = { showTemplateEditor = false },
-            onSave = { names ->
-                onSaveTemplate(ProjectType.fromStoredValue(project.type), names)
+            onSave = { names, fields ->
+                onSaveTemplate(ProjectType.fromStoredValue(project.type), names, fields)
                 showTemplateEditor = false
             }
         )

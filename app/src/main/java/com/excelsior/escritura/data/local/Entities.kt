@@ -53,6 +53,7 @@ data class AreaEntity(
     indices = [
         Index("projectId"),
         Index("areaId"),
+        Index("mergedIntoFragmentId"),
         Index(value = ["projectId", "contentHash"], unique = true)
     ]
 )
@@ -69,7 +70,8 @@ data class FragmentEntity(
     val status: String = "IDEA",
     val priority: Int = 0,
     val isFavorite: Boolean = false,
-    val customFields: String = ""
+    val customFields: String = "",
+    val mergedIntoFragmentId: Long? = null
 )
 
 @Entity(
@@ -320,5 +322,10 @@ data class FragmentVersionEntity(
     val priority: Int,
     val isFavorite: Boolean,
     val customFields: String,
+    val assignedAreaIds: String = "",
+    val assignedTopicIds: String = "",
+    val assignedTagIds: String = "",
+    val mergedFragmentIds: String = "",
+    val spawnedFragmentIds: String = "",
     val savedAt: Long
 )

@@ -22,7 +22,7 @@ import androidx.room.RoomDatabase
         FragmentTagEntity::class,
         FragmentVersionEntity::class
     ],
-    version = 7,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -201,6 +201,28 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE fragment_versions ADD COLUMN assignedAreaIds TEXT NOT NULL DEFAULT ''")
+                database.execSQL("ALTER TABLE fragment_versions ADD COLUMN assignedTopicIds TEXT NOT NULL DEFAULT ''")
+                database.execSQL("ALTER TABLE fragment_versions ADD COLUMN assignedTagIds TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE fragments ADD COLUMN mergedIntoFragmentId INTEGER")
+                database.execSQL("ALTER TABLE fragment_versions ADD COLUMN mergedFragmentIds TEXT NOT NULL DEFAULT ''")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_fragments_mergedIntoFragmentId ON fragments(mergedIntoFragmentId)")
+            }
+        }
+
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE fragment_versions ADD COLUMN spawnedFragmentIds TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -211,7 +233,8 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "excelsior.db"
                 ).addMigrations(
-                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
+                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10
                 )
                     .build().also { instance = it }
             }

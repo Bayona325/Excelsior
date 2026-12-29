@@ -51,15 +51,25 @@ class UserPreferencesRepository(context: Context) {
         store.edit { preferences -> preferences[FONT_SCALE] = value.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE) }
     }
 
-    suspend fun saveProjectTemplate(type: ProjectType, areaNames: List<String>) {
+    fun projectTemplateFields(type: ProjectType): Flow<List<String>> = store.data.map { preferences ->
+        decodeList(preferences[templateFieldsKey(type)].orEmpty())
+    }
+
+    suspend fun saveProjectTemplate(type: ProjectType, areaNames: List<String>, fieldNames: List<String> = emptyList()) {
         val cleanNames = areaNames.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val cleanFields = fieldNames.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         store.edit { preferences ->
             preferences[templateKey(type)] = JSONArray(cleanNames).toString()
+            preferences[templateFieldsKey(type)] = JSONArray(cleanFields).toString()
         }
     }
 
     suspend fun getProjectTemplate(type: ProjectType): List<String> {
         val raw = store.data.first()[templateKey(type)] ?: return emptyList()
+        return decodeList(raw)
+    }
+
+    private fun decodeList(raw: String): List<String> {
         return try {
             val array = JSONArray(raw)
             (0 until array.length()).map { array.getString(it).trim() }.filter { it.isNotBlank() }
@@ -75,5 +85,6 @@ class UserPreferencesRepository(context: Context) {
         const val MIN_FONT_SCALE = 0.85f
         const val MAX_FONT_SCALE = 1.3f
         fun templateKey(type: ProjectType) = stringPreferencesKey("project_template_${type.name}")
+        fun templateFieldsKey(type: ProjectType) = stringPreferencesKey("project_template_fields_${type.name}")
     }
 }
