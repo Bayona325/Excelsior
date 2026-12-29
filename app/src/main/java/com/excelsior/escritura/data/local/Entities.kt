@@ -64,7 +64,136 @@ data class FragmentEntity(
     val sourcePage: Int? = null,
     val sortOrder: Int,
     val updatedAt: Long,
-    val contentHash: String? = null
+    val contentHash: String? = null,
+    val title: String = "",
+    val status: String = "IDEA",
+    val priority: Int = 0,
+    val isFavorite: Boolean = false,
+    val customFields: String = ""
+)
+
+@Entity(
+    tableName = "topics",
+    foreignKeys = [
+        ForeignKey(
+            entity = ProjectEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["projectId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = AreaEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["areaId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = TopicEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["parentTopicId"],
+            onDelete = ForeignKey.SET_NULL
+        )
+    ],
+    indices = [Index("projectId"), Index("areaId"), Index("parentTopicId")]
+)
+data class TopicEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val projectId: Long,
+    val areaId: Long,
+    val parentTopicId: Long? = null,
+    val name: String,
+    val sortOrder: Int
+)
+
+@Entity(
+    tableName = "fragment_areas",
+    foreignKeys = [
+        ForeignKey(
+            entity = FragmentEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["fragmentId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = AreaEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["areaId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("fragmentId"), Index("areaId"), Index(value = ["fragmentId", "areaId"], unique = true)]
+)
+data class FragmentAreaEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val fragmentId: Long,
+    val areaId: Long
+)
+
+@Entity(
+    tableName = "fragment_topics",
+    foreignKeys = [
+        ForeignKey(
+            entity = FragmentEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["fragmentId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = TopicEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["topicId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("fragmentId"), Index("topicId"), Index(value = ["fragmentId", "topicId"], unique = true)]
+)
+data class FragmentTopicEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val fragmentId: Long,
+    val topicId: Long
+)
+
+@Entity(
+    tableName = "tags",
+    foreignKeys = [
+        ForeignKey(
+            entity = ProjectEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["projectId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("projectId"), Index(value = ["projectId", "name"], unique = true)]
+)
+data class TagEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val projectId: Long,
+    val name: String,
+    val color: String = ""
+)
+
+@Entity(
+    tableName = "fragment_tags",
+    foreignKeys = [
+        ForeignKey(
+            entity = FragmentEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["fragmentId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = TagEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["tagId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("fragmentId"), Index("tagId"), Index(value = ["fragmentId", "tagId"], unique = true)]
+)
+data class FragmentTagEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val fragmentId: Long,
+    val tagId: Long
 )
 
 @Entity(

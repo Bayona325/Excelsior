@@ -6,19 +6,49 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.excelsior.escritura.data.settings.ThemePreference
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF5C4B8A),
-    secondary = Color(0xFF6750A4),
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE)
+    primary = Color(0xFF234B66),
+    onPrimary = Color(0xFFFFFFFF),
+    secondary = Color(0xFF647A68),
+    tertiary = Color(0xFF92713E),
+    background = Color(0xFFF6F3EC),
+    onBackground = Color(0xFF252A2E),
+    surface = Color(0xFFFFFEFA),
+    onSurface = Color(0xFF252A2E),
+    surfaceVariant = Color(0xFFE9E5DC),
+    onSurfaceVariant = Color(0xFF626A70),
+    outline = Color(0xFF858B8E)
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFD0BCFF),
-    secondary = Color(0xFFCCC2DC)
+    primary = Color(0xFF8DB8D0),
+    onPrimary = Color(0xFF102B3A),
+    secondary = Color(0xFF9CAF9E),
+    tertiary = Color(0xFFD0AF74),
+    background = Color(0xFF171A1D),
+    onBackground = Color(0xFFF1EEE7),
+    surface = Color(0xFF22272B),
+    onSurface = Color(0xFFF1EEE7),
+    surfaceVariant = Color(0xFF30373B),
+    onSurfaceVariant = Color(0xFFB6BDC1),
+    outline = Color(0xFF858D92)
 )
+
+private val EditorialTypography = androidx.compose.material3.Typography().run {
+    copy(
+        headlineLarge = headlineLarge.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium),
+        headlineMedium = headlineMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium),
+        titleLarge = titleLarge.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium),
+        bodyLarge = bodyLarge.copy(fontFamily = FontFamily.Serif, fontSize = 16.sp, lineHeight = 25.sp),
+        bodyMedium = bodyMedium.copy(lineHeight = 22.sp)
+    )
+}
 
 @Composable
 fun EscrituraTheme(
@@ -32,6 +62,7 @@ fun EscrituraTheme(
     }
     MaterialTheme(
         colorScheme = if (darkTheme) DarkColors else LightColors,
+        typography = EditorialTypography,
         content = content
     )
 }

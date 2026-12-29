@@ -7,9 +7,14 @@ import com.excelsior.escritura.data.local.AppDatabase
 import com.excelsior.escritura.data.local.AreaEntity
 import com.excelsior.escritura.data.local.ConnectionEntity
 import com.excelsior.escritura.data.local.FragmentEntity
+import com.excelsior.escritura.data.local.FragmentAreaEntity
+import com.excelsior.escritura.data.local.FragmentTagEntity
+import com.excelsior.escritura.data.local.FragmentTopicEntity
 import com.excelsior.escritura.data.local.ImportSourceEntity
 import com.excelsior.escritura.data.local.ProjectEntity
 import com.excelsior.escritura.data.local.RecommendationEntity
+import com.excelsior.escritura.data.local.TagEntity
+import com.excelsior.escritura.data.local.TopicEntity
 import com.excelsior.escritura.domain.model.ProjectType
 import com.excelsior.escritura.domain.model.ClassificationProposal
 import com.excelsior.escritura.domain.model.RecommendationStatus
@@ -35,6 +40,19 @@ class ProjectRepository(private val database: AppDatabase) {
 
     fun observeConnections(projectId: Long): Flow<List<ConnectionEntity>> =
         dao.observeConnections(projectId)
+
+    fun observeTopics(projectId: Long): Flow<List<TopicEntity>> = dao.observeTopics(projectId)
+
+    fun observeFragmentAreas(projectId: Long): Flow<List<FragmentAreaEntity>> =
+        dao.observeFragmentAreas(projectId)
+
+    fun observeFragmentTopics(projectId: Long): Flow<List<FragmentTopicEntity>> =
+        dao.observeFragmentTopics(projectId)
+
+    fun observeTags(projectId: Long): Flow<List<TagEntity>> = dao.observeTags(projectId)
+
+    fun observeFragmentTags(projectId: Long): Flow<List<FragmentTagEntity>> =
+        dao.observeFragmentTags(projectId)
 
     suspend fun getExportData(projectId: Long): ProjectExportData = database.withTransaction {
         val project = requireNotNull(dao.getProject(projectId)) {
@@ -97,6 +115,84 @@ class ProjectRepository(private val database: AppDatabase) {
     suspend fun deleteArea(area: AreaEntity) {
         dao.deleteArea(area)
         touchProject(area.projectId)
+    }
+
+    suspend fun createTopic(projectId: Long, areaId: Long, parentTopicId: Long?, name: String) {
+        require(dao.getArea(areaId)?.projectId == projectId) {
+            "El área seleccionada no pertenece a este proyecto."
+        }
+        dao.insertTopic(
+            TopicEntity(
+                projectId = projectId,
+                areaId = areaId,
+                parentTopicId = parentTopicId,
+                name = name.trim(),
+                sortOrder = 0
+            )
+        )
+        touchProject(projectId)
+    }
+
+    suspend fun renameTopic(topic: TopicEntity, name: String) {
+        dao.updateTopic(topic.copy(name = name.trim()))
+        touchProject(topic.projectId)
+    }
+
+    suspend fun deleteTopic(topic: TopicEntity) {
+        dao.deleteTopic(topic)
+        touchProject(topic.projectId)
+    }
+
+    suspend fun assignFragmentToArea(fragmentId: Long, areaId: Long) {
+        val fragment = requireNotNull(dao.getFragment(fragmentId))
+        require(dao.getArea(areaId)?.projectId == fragment.projectId) {
+            "El área seleccionada no pertenece a este proyecto."
+        }
+        dao.insertFragmentArea(FragmentAreaEntity(fragmentId = fragmentId, areaId = areaId))
+        touchProject(fragment.projectId)
+    }
+
+    suspend fun removeFragmentFromArea(fragmentId: Long, areaId: Long) {
+        val fragment = requireNotNull(dao.getFragment(fragmentId))
+        dao.deleteFragmentArea(fragmentId, areaId)
+        touchProject(fragment.projectId)
+    }
+
+    suspend fun assignFragmentToTopic(fragmentId: Long, topicId: Long) {
+        val fragment = requireNotNull(dao.getFragment(fragmentId))
+        val topic = requireNotNull(dao.getTopic(topicId))
+        require(topic.projectId == fragment.projectId) {
+            "El tema seleccionado no pertenece a este proyecto."
+        }
+        dao.insertFragmentTopic(FragmentTopicEntity(fragmentId = fragmentId, topicId = topicId))
+        touchProject(fragment.projectId)
+    }
+
+    suspend fun removeFragmentFromTopic(fragmentId: Long, topicId: Long) {
+        val fragment = requireNotNull(dao.getFragment(fragmentId))
+        dao.deleteFragmentTopic(fragmentId, topicId)
+        touchProject(fragment.projectId)
+    }
+
+    suspend fun createTag(projectId: Long, name: String): TagEntity? {
+        val normalized = name.trim()
+        require(normalized.isNotBlank()) { "Escribe el nombre de la etiqueta." }
+        val existing = dao.findTag(projectId, normalized)
+        if (existing != null) return existing
+        val id = dao.insertTag(TagEntity(projectId = projectId, name = normalized))
+        return dao.findTag(projectId, normalized)?.takeIf { id != -1L }
+    }
+
+    suspend fun assignTag(fragmentId: Long, tagId: Long) {
+        val fragment = requireNotNull(dao.getFragment(fragmentId))
+        dao.insertFragmentTag(FragmentTagEntity(fragmentId = fragmentId, tagId = tagId))
+        touchProject(fragment.projectId)
+    }
+
+    suspend fun removeTag(fragmentId: Long, tagId: Long) {
+        val fragment = requireNotNull(dao.getFragment(fragmentId))
+        dao.deleteFragmentTag(fragmentId, tagId)
+        touchProject(fragment.projectId)
     }
 
     suspend fun saveFragment(fragment: FragmentEntity) {

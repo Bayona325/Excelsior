@@ -14,9 +14,14 @@ import androidx.room.RoomDatabase
         FragmentEntity::class,
         ConnectionEntity::class,
         ImportSourceEntity::class,
-        RecommendationEntity::class
+        RecommendationEntity::class,
+        TopicEntity::class,
+        FragmentAreaEntity::class,
+        FragmentTopicEntity::class,
+        TagEntity::class,
+        FragmentTagEntity::class
     ],
-    version = 4,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -108,6 +113,78 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                    database.execSQL("ALTER TABLE fragments ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+                    database.execSQL("ALTER TABLE fragments ADD COLUMN status TEXT NOT NULL DEFAULT 'IDEA'")
+                    database.execSQL("ALTER TABLE fragments ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
+                    database.execSQL("ALTER TABLE fragments ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
+                    database.execSQL(
+                        "CREATE TABLE IF NOT EXISTS topics (" +
+                            "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, projectId INTEGER NOT NULL, " +
+                            "areaId INTEGER NOT NULL, parentTopicId INTEGER, name TEXT NOT NULL, sortOrder INTEGER NOT NULL, " +
+                            "FOREIGN KEY(projectId) REFERENCES projects(id) ON UPDATE NO ACTION ON DELETE CASCADE, " +
+                            "FOREIGN KEY(areaId) REFERENCES areas(id) ON UPDATE NO ACTION ON DELETE CASCADE, " +
+                            "FOREIGN KEY(parentTopicId) REFERENCES topics(id) ON UPDATE NO ACTION ON DELETE SET NULL)"
+                    )
+                    database.execSQL("CREATE INDEX IF NOT EXISTS index_topics_projectId ON topics(projectId)")
+                    database.execSQL("CREATE INDEX IF NOT EXISTS index_topics_areaId ON topics(areaId)")
+                    database.execSQL("CREATE INDEX IF NOT EXISTS index_topics_parentTopicId ON topics(parentTopicId)")
+                    database.execSQL(
+                        "CREATE TABLE IF NOT EXISTS fragment_areas (" +
+                            "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, fragmentId INTEGER NOT NULL, areaId INTEGER NOT NULL, " +
+                            "FOREIGN KEY(fragmentId) REFERENCES fragments(id) ON UPDATE NO ACTION ON DELETE CASCADE, " +
+                            "FOREIGN KEY(areaId) REFERENCES areas(id) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                    )
+                    database.execSQL("CREATE INDEX IF NOT EXISTS index_fragment_areas_fragmentId ON fragment_areas(fragmentId)")
+                    database.execSQL("CREATE INDEX IF NOT EXISTS index_fragment_areas_areaId ON fragment_areas(areaId)")
+                    database.execSQL(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS index_fragment_areas_fragmentId_areaId " +
+                            "ON fragment_areas(fragmentId, areaId)"
+                    )
+                    database.execSQL(
+                        "CREATE TABLE IF NOT EXISTS fragment_topics (" +
+                            "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, fragmentId INTEGER NOT NULL, topicId INTEGER NOT NULL, " +
+                            "FOREIGN KEY(fragmentId) REFERENCES fragments(id) ON UPDATE NO ACTION ON DELETE CASCADE, " +
+                            "FOREIGN KEY(topicId) REFERENCES topics(id) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                    )
+                    database.execSQL("CREATE INDEX IF NOT EXISTS index_fragment_topics_fragmentId ON fragment_topics(fragmentId)")
+                    database.execSQL("CREATE INDEX IF NOT EXISTS index_fragment_topics_topicId ON fragment_topics(topicId)")
+                    database.execSQL(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS index_fragment_topics_fragmentId_topicId " +
+                            "ON fragment_topics(fragmentId, topicId)"
+                    )
+                    database.execSQL(
+                        "CREATE TABLE IF NOT EXISTS tags (" +
+                            "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, projectId INTEGER NOT NULL, " +
+                        "name TEXT NOT NULL, color TEXT NOT NULL DEFAULT '', " +
+                            "FOREIGN KEY(projectId) REFERENCES projects(id) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                    )
+                    database.execSQL("CREATE INDEX IF NOT EXISTS index_tags_projectId ON tags(projectId)")
+                    database.execSQL(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS index_tags_projectId_name ON tags(projectId, name)"
+                    )
+                    database.execSQL(
+                        "CREATE TABLE IF NOT EXISTS fragment_tags (" +
+                            "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, fragmentId INTEGER NOT NULL, tagId INTEGER NOT NULL, " +
+                            "FOREIGN KEY(fragmentId) REFERENCES fragments(id) ON UPDATE NO ACTION ON DELETE CASCADE, " +
+                            "FOREIGN KEY(tagId) REFERENCES tags(id) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                    )
+                    database.execSQL("CREATE INDEX IF NOT EXISTS index_fragment_tags_fragmentId ON fragment_tags(fragmentId)")
+                    database.execSQL("CREATE INDEX IF NOT EXISTS index_fragment_tags_tagId ON fragment_tags(tagId)")
+                    database.execSQL(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS index_fragment_tags_fragmentId_tagId " +
+                            "ON fragment_tags(fragmentId, tagId)"
+                    )
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE fragments ADD COLUMN customFields TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -117,7 +194,8 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "excelsior.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .build().also { instance = it }
             }
     }
 }

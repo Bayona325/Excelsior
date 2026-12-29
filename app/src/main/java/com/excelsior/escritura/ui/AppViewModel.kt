@@ -8,8 +8,13 @@ import androidx.lifecycle.viewModelScope
 import com.excelsior.escritura.data.local.AreaEntity
 import com.excelsior.escritura.data.local.ConnectionEntity
 import com.excelsior.escritura.data.local.FragmentEntity
+import com.excelsior.escritura.data.local.FragmentAreaEntity
+import com.excelsior.escritura.data.local.FragmentTagEntity
+import com.excelsior.escritura.data.local.FragmentTopicEntity
 import com.excelsior.escritura.data.local.ProjectEntity
 import com.excelsior.escritura.data.local.RecommendationEntity
+import com.excelsior.escritura.data.local.TagEntity
+import com.excelsior.escritura.data.local.TopicEntity
 import com.excelsior.escritura.data.importer.PdfImporter
 import com.excelsior.escritura.data.export.ExportFormat
 import com.excelsior.escritura.data.export.ProjectExporter
@@ -86,6 +91,41 @@ class AppViewModel(
     val connections: StateFlow<List<ConnectionEntity>> = selectedProjectId
         .flatMapLatest { projectId ->
             if (projectId == null) flowOf(emptyList()) else repository.observeConnections(projectId)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val topics: StateFlow<List<TopicEntity>> = selectedProjectId
+        .flatMapLatest { projectId ->
+            if (projectId == null) flowOf(emptyList()) else repository.observeTopics(projectId)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val fragmentAreas: StateFlow<List<FragmentAreaEntity>> = selectedProjectId
+        .flatMapLatest { projectId ->
+            if (projectId == null) flowOf(emptyList()) else repository.observeFragmentAreas(projectId)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val fragmentTopics: StateFlow<List<FragmentTopicEntity>> = selectedProjectId
+        .flatMapLatest { projectId ->
+            if (projectId == null) flowOf(emptyList()) else repository.observeFragmentTopics(projectId)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val tags: StateFlow<List<TagEntity>> = selectedProjectId
+        .flatMapLatest { projectId ->
+            if (projectId == null) flowOf(emptyList()) else repository.observeTags(projectId)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val fragmentTags: StateFlow<List<FragmentTagEntity>> = selectedProjectId
+        .flatMapLatest { projectId ->
+            if (projectId == null) flowOf(emptyList()) else repository.observeFragmentTags(projectId)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -299,7 +339,12 @@ class AppViewModel(
         areaId: Long?,
         text: String,
         sourcePage: Int?,
-        contentHash: String?
+        contentHash: String?,
+        title: String,
+        status: String,
+        priority: Int,
+        isFavorite: Boolean,
+        customFields: String = ""
     ) =
         runDatabaseAction {
             repository.saveFragment(
@@ -311,7 +356,12 @@ class AppViewModel(
                     sourcePage = sourcePage,
                     sortOrder = 0,
                     updatedAt = System.currentTimeMillis(),
-                    contentHash = contentHash
+                    contentHash = contentHash,
+                    title = title,
+                    status = status,
+                    priority = priority,
+                    isFavorite = isFavorite,
+                    customFields = customFields
                 )
             )
         }
@@ -321,6 +371,36 @@ class AppViewModel(
 
     fun deleteArea(area: AreaEntity) =
         runDatabaseAction { repository.deleteArea(area) }
+
+    fun createTopic(projectId: Long, areaId: Long, parentTopicId: Long?, name: String) =
+        runDatabaseAction { repository.createTopic(projectId, areaId, parentTopicId, name) }
+
+    fun renameTopic(topic: TopicEntity, name: String) =
+        runDatabaseAction { repository.renameTopic(topic, name) }
+
+    fun deleteTopic(topic: TopicEntity) =
+        runDatabaseAction { repository.deleteTopic(topic) }
+
+    fun assignFragmentToArea(fragmentId: Long, areaId: Long) =
+        runDatabaseAction { repository.assignFragmentToArea(fragmentId, areaId) }
+
+    fun removeFragmentFromArea(fragmentId: Long, areaId: Long) =
+        runDatabaseAction { repository.removeFragmentFromArea(fragmentId, areaId) }
+
+    fun assignFragmentToTopic(fragmentId: Long, topicId: Long) =
+        runDatabaseAction { repository.assignFragmentToTopic(fragmentId, topicId) }
+
+    fun removeFragmentFromTopic(fragmentId: Long, topicId: Long) =
+        runDatabaseAction { repository.removeFragmentFromTopic(fragmentId, topicId) }
+
+    fun createTag(projectId: Long, name: String) =
+        runDatabaseAction { repository.createTag(projectId, name) }
+
+    fun assignTag(fragmentId: Long, tagId: Long) =
+        runDatabaseAction { repository.assignTag(fragmentId, tagId) }
+
+    fun removeTag(fragmentId: Long, tagId: Long) =
+        runDatabaseAction { repository.removeTag(fragmentId, tagId) }
 
     fun deleteFragment(fragment: FragmentEntity) =
         runDatabaseAction { repository.deleteFragment(fragment) }
