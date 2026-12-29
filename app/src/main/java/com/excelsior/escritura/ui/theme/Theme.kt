@@ -2,6 +2,7 @@ package com.excelsior.escritura.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -53,6 +54,7 @@ private val EditorialTypography = androidx.compose.material3.Typography().run {
 @Composable
 fun EscrituraTheme(
     themePreference: ThemePreference = ThemePreference.SYSTEM,
+    fontScale: Float = 1f,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themePreference) {
@@ -62,7 +64,31 @@ fun EscrituraTheme(
     }
     MaterialTheme(
         colorScheme = if (darkTheme) DarkColors else LightColors,
-        typography = EditorialTypography,
+        typography = scaledTypography(fontScale.coerceIn(0.85f, 1.3f)),
         content = content
+    )
+}
+
+private fun scaledTypography(scale: Float): Typography {
+    fun TextStyleScale(style: TextStyle) = style.copy(
+        fontSize = style.fontSize * scale,
+        lineHeight = style.lineHeight * scale
+    )
+    return Typography(
+        displayLarge = TextStyleScale(EditorialTypography.displayLarge),
+        displayMedium = TextStyleScale(EditorialTypography.displayMedium),
+        displaySmall = TextStyleScale(EditorialTypography.displaySmall),
+        headlineLarge = TextStyleScale(EditorialTypography.headlineLarge),
+        headlineMedium = TextStyleScale(EditorialTypography.headlineMedium),
+        headlineSmall = TextStyleScale(EditorialTypography.headlineSmall),
+        titleLarge = TextStyleScale(EditorialTypography.titleLarge),
+        titleMedium = TextStyleScale(EditorialTypography.titleMedium),
+        titleSmall = TextStyleScale(EditorialTypography.titleSmall),
+        bodyLarge = TextStyleScale(EditorialTypography.bodyLarge),
+        bodyMedium = TextStyleScale(EditorialTypography.bodyMedium),
+        bodySmall = TextStyleScale(EditorialTypography.bodySmall),
+        labelLarge = TextStyleScale(EditorialTypography.labelLarge),
+        labelMedium = TextStyleScale(EditorialTypography.labelMedium),
+        labelSmall = TextStyleScale(EditorialTypography.labelSmall)
     )
 }

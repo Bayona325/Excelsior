@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,6 +61,9 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,6 +86,9 @@ import com.excelsior.escritura.data.local.FragmentTopicEntity
 import com.excelsior.escritura.data.local.FragmentTagEntity
 import com.excelsior.escritura.data.local.TagEntity
 import com.excelsior.escritura.data.local.TopicEntity
+import com.excelsior.escritura.data.local.FragmentVersionEntity
+import com.excelsior.escritura.data.repository.PdfImportPreview
+import com.excelsior.escritura.data.repository.PdfCandidateKind
 import com.excelsior.escritura.data.local.ProjectEntity
 import com.excelsior.escritura.data.local.RecommendationEntity
 import com.excelsior.escritura.data.export.ExportFormat
@@ -104,12 +112,14 @@ fun EscrituraApp(viewModel: AppViewModel) {
     val fragmentTopics by viewModel.fragmentTopics.collectAsStateWithLifecycle()
     val tags by viewModel.tags.collectAsStateWithLifecycle()
     val fragmentTags by viewModel.fragmentTags.collectAsStateWithLifecycle()
+    val fragmentVersions by viewModel.fragmentVersions.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val pdfImportState by viewModel.pdfImportState.collectAsStateWithLifecycle()
     val classificationState by viewModel.classificationState.collectAsStateWithLifecycle()
     val recommendationAnalysisState by viewModel.recommendationAnalysisState.collectAsStateWithLifecycle()
     val backendUrl by viewModel.backendUrl.collectAsStateWithLifecycle()
     val theme by viewModel.theme.collectAsStateWithLifecycle()
+    val fontScale by viewModel.fontScale.collectAsStateWithLifecycle()
     var activeProject by remember { mutableStateOf<ProjectEntity?>(null) }
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val projectId = activeProject?.id
@@ -148,6 +158,13 @@ fun EscrituraApp(viewModel: AppViewModel) {
             }
         )
     }
+    pdfImportState.preview?.let { preview ->
+        PdfImportPreviewDialog(
+            preview = preview,
+            onDismiss = viewModel::cancelPdfImportPreview,
+            onApply = viewModel::applyPdfImportPreview
+        )
+    }
 
     if (activeProject == null) {
         ProjectsScreen(
@@ -161,8 +178,10 @@ fun EscrituraApp(viewModel: AppViewModel) {
             onDelete = viewModel::deleteProject,
             backendUrl = backendUrl,
             theme = theme,
+            fontScale = fontScale,
             onSaveBackendUrl = viewModel::saveBackendUrl,
-            onSaveTheme = viewModel::saveTheme
+            onSaveTheme = viewModel::saveTheme,
+            onSaveFontScale = viewModel::saveFontScale
         )
     } else {
         ProjectEditorScreen(
@@ -179,6 +198,7 @@ fun EscrituraApp(viewModel: AppViewModel) {
             fragmentTopics = fragmentTopics,
             tags = tags,
             fragmentTags = fragmentTags,
+            fragmentVersions = fragmentVersions,
             backendUrl = backendUrl,
             onBack = {
                 activeProject = null
@@ -189,6 +209,7 @@ fun EscrituraApp(viewModel: AppViewModel) {
                 viewModel.renameProject(activeProject!!, name)
             },
             onCreateArea = { viewModel.createArea(activeProject!!.id, it) },
+            onSaveTemplate = viewModel::saveProjectTemplate,
             onCreateTopic = { areaId, parentId, name ->
                 viewModel.createTopic(activeProject!!.id, areaId, parentId, name)
             },
@@ -199,6 +220,8 @@ fun EscrituraApp(viewModel: AppViewModel) {
             onRemoveFragmentTopic = viewModel::removeFragmentFromTopic,
             onAssignTag = viewModel::assignTag,
             onRemoveTag = viewModel::removeTag,
+            onOpenFragmentHistory = viewModel::openFragmentHistory,
+            onRestoreFragmentVersion = viewModel::restoreFragmentVersion,
             onRenameArea = viewModel::renameArea,
             onDeleteArea = viewModel::deleteArea,
             onSaveFragment = { id, areaId, text, sourcePage, contentHash, title, status, priority, favorite, customFields ->
@@ -242,6 +265,8 @@ fun EscrituraApp(viewModel: AppViewModel) {
                 }
             },
             onDeleteFragment = viewModel::deleteFragment,
+            onSplitFragment = viewModel::splitFragment,
+            onMergeFragments = viewModel::mergeFragments,
             onCreateConnection = { sourceId, targetId, label ->
                 viewModel.createConnection(activeProject!!.id, sourceId, targetId, label)
             },
@@ -260,8 +285,10 @@ private fun ProjectsScreen(
     onDelete: (ProjectEntity) -> Unit,
     backendUrl: String,
     theme: ThemePreference,
+    fontScale: Float,
     onSaveBackendUrl: (String) -> Unit,
-    onSaveTheme: (ThemePreference) -> Unit
+    onSaveTheme: (ThemePreference) -> Unit,
+    onSaveFontScale: (Float) -> Unit
 ) {
     var showCreate by remember { mutableStateOf(false) }
     var projectToEdit by remember { mutableStateOf<ProjectEntity?>(null) }
@@ -380,11 +407,44 @@ private fun ProjectsScreen(
         SettingsDialog(
             backendUrl = backendUrl,
             theme = theme,
+            fontScale = fontScale,
             onDismiss = { showSettings = false },
             onSaveBackendUrl = onSaveBackendUrl,
-            onSaveTheme = onSaveTheme
+            onSaveTheme = onSaveTheme,
+            onSaveFontScale = onSaveFontScale
         )
     }
+}
+
+@Composable
+private fun ProjectTemplateDialog(
+    projectType: ProjectType,
+    initialAreas: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (List<String>) -> Unit
+) {
+    var text by remember(projectType, initialAreas) { mutableStateOf(initialAreas.joinToString("\n")) }
+    val names = text.lines().map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Plantilla · ${projectType.label}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Edita una área por línea. Se usará al crear proyectos nuevos de este tipo.")
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Áreas de la plantilla") },
+                    modifier = Modifier.fillMaxWidth().height(240.dp),
+                    minLines = 8
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(names) }, enabled = names.isNotEmpty()) { Text("Guardar plantilla") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
 }
 
 @Composable
@@ -446,10 +506,12 @@ private fun ProjectEditorScreen(
     fragmentTopics: List<FragmentTopicEntity>,
     tags: List<TagEntity>,
     fragmentTags: List<FragmentTagEntity>,
+    fragmentVersions: List<FragmentVersionEntity>,
     backendUrl: String,
     onBack: () -> Unit,
     onRenameProject: (String) -> Unit,
     onCreateArea: (String) -> Unit,
+    onSaveTemplate: (ProjectType, List<String>) -> Unit,
     onCreateTopic: (Long, Long?, String) -> Unit,
     onCreateTag: (String) -> Unit,
     onAssignFragmentArea: (Long, Long) -> Unit,
@@ -458,6 +520,8 @@ private fun ProjectEditorScreen(
     onRemoveFragmentTopic: (Long, Long) -> Unit,
     onAssignTag: (Long, Long) -> Unit,
     onRemoveTag: (Long, Long) -> Unit,
+    onOpenFragmentHistory: (Long) -> Unit,
+    onRestoreFragmentVersion: (FragmentVersionEntity) -> Unit,
     onRenameArea: (AreaEntity, String) -> Unit,
     onDeleteArea: (AreaEntity) -> Unit,
     onSaveFragment: (Long, Long?, String, Int?, String?, String, String, Int, Boolean, String) -> Unit,
@@ -473,6 +537,8 @@ private fun ProjectEditorScreen(
     onCompleteRecommendation: (RecommendationEntity, Long?, String) -> Unit,
     onExport: (ExportFormat) -> Unit,
     onDeleteFragment: (FragmentEntity) -> Unit,
+    onSplitFragment: (Long, String, String) -> Unit,
+    onMergeFragments: (Long, Long) -> Unit,
     onCreateConnection: (Long, Long, String) -> Unit,
     onDeleteConnection: (ConnectionEntity) -> Unit,
     onUpdateConnectionLabel: (ConnectionEntity, String) -> Unit
@@ -484,6 +550,7 @@ private fun ProjectEditorScreen(
     var showNewArea by remember { mutableStateOf(false) }
     var showNewTopic by remember { mutableStateOf(false) }
     var showNewTag by remember { mutableStateOf(false) }
+    var showTemplateEditor by remember { mutableStateOf(false) }
     var showRenameArea by remember { mutableStateOf(false) }
     var showDeleteArea by remember { mutableStateOf(false) }
     var showRenameProject by remember { mutableStateOf(false) }
@@ -498,11 +565,19 @@ private fun ProjectEditorScreen(
     var selectedTopicId by remember(project.id) { mutableStateOf<Long?>(null) }
     var selectedTagId by remember(project.id) { mutableStateOf<Long?>(null) }
     var selectedStatus by remember(project.id) { mutableStateOf("TODOS") }
+    var selectedFragmentId by remember(project.id) { mutableStateOf<Long?>(null) }
     var favoritesOnly by remember(project.id) { mutableStateOf(false) }
+    var highPriorityOnly by remember(project.id) { mutableStateOf(false) }
+    var charactersWithoutDescription by remember(project.id) { mutableStateOf(false) }
     var organizationQuery by remember(project.id) { mutableStateOf("") }
     var globalQuery by remember(project.id) { mutableStateOf("") }
     var fragmentToDelete by remember { mutableStateOf<FragmentEntity?>(null) }
+    var fragmentToSplit by remember { mutableStateOf<FragmentEntity?>(null) }
+    var fragmentToMerge by remember { mutableStateOf<FragmentEntity?>(null) }
+    var showFragmentHistory by remember { mutableStateOf(false) }
     val currentArea = areas.firstOrNull { it.id == selectedAreaId }
+    val isExpandedLayout = LocalConfiguration.current.screenWidthDp >= 840
+    val selectedTopicScope = selectedTopicId?.let { topicId -> topicAndDescendants(topicId, topics) }.orEmpty()
     val visibleFragments = fragments.filter { fragment ->
         val inArea = if (selectedAreaId == null) {
             fragment.areaId == null
@@ -512,29 +587,42 @@ private fun ProjectEditorScreen(
             }
         }
         val inTopic = selectedTopicId == null || fragmentTopics.any {
-            it.fragmentId == fragment.id && it.topicId == selectedTopicId
+            it.fragmentId == fragment.id && it.topicId in selectedTopicScope
         }
         val inTag = selectedTagId == null || fragmentTags.any {
             it.fragmentId == fragment.id && it.tagId == selectedTagId
         }
         val inStatus = selectedStatus == "TODOS" || fragment.status == selectedStatus
         val inFavorite = !favoritesOnly || fragment.isFavorite
+        val inPriority = !highPriorityOnly || fragment.priority >= 2
         val inSearch = organizationQuery.isBlank() || fragment.title.contains(organizationQuery, true) ||
-            fragment.text.contains(organizationQuery, true)
-        inArea && inTopic && inTag && inStatus && inFavorite && inSearch
+            fragment.text.contains(organizationQuery, true) || fragment.customFields.contains(organizationQuery, true)
+        val characterAreaIds = areas.filter { it.name.contains("Personajes", ignoreCase = true) }.map { it.id }.toSet()
+        val isCharacter = fragment.areaId?.let { it in characterAreaIds } == true || fragmentAreas.any {
+            it.fragmentId == fragment.id && it.areaId in characterAreaIds
+        }
+        val hasDescriptionField = fragment.customFields.lineSequence().any { line ->
+            val fieldName = line.substringBefore(':', missingDelimiterValue = "").trim()
+            val hasValue = line.substringAfter(':', "").isNotBlank()
+            hasValue && (fieldName.equals("descripción", ignoreCase = true) || fieldName.equals("descripcion", ignoreCase = true))
+        }
+        val inSmartCollection = !charactersWithoutDescription || (isCharacter && !hasDescriptionField)
+        inArea && inTopic && inTag && inStatus && inFavorite && inPriority && inSearch && inSmartCollection
     }
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                listOf("Inicio", "Organizar", "Recomendaciones", "Buscar").forEachIndexed { index, label ->
-                    val destination = listOf(3, 0, 1, 4)[index]
-                    NavigationBarItem(
-                        selected = selectedTab == destination,
-                        onClick = { selectedTab = destination },
-                        icon = { Text(listOf("⌂", "▤", "✦", "⌕")[index], style = MaterialTheme.typography.titleMedium) },
-                        label = { Text(label) }
-                    )
+            if (!isExpandedLayout) {
+                NavigationBar {
+                    listOf("Inicio", "Organizar", "Recomendaciones", "Buscar").forEachIndexed { index, label ->
+                        val destination = listOf(3, 0, 1, 4)[index]
+                        NavigationBarItem(
+                            selected = selectedTab == destination,
+                            onClick = { selectedTab = destination },
+                            icon = { Text(listOf("⌂", "▤", "✦", "⌕")[index], style = MaterialTheme.typography.titleMedium) },
+                            label = { Text(label) }
+                        )
+                    }
                 }
             }
         },
@@ -572,7 +660,22 @@ private fun ProjectEditorScreen(
             }
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxSize().padding(padding)) {
+            if (isExpandedLayout) {
+                NavigationRail {
+                    listOf("Inicio", "Organizar", "Recomendaciones", "Buscar").forEachIndexed { index, label ->
+                        val destination = listOf(3, 0, 1, 4)[index]
+                        NavigationRailItem(
+                            selected = selectedTab == destination,
+                            onClick = { selectedTab = destination },
+                            icon = { Text(listOf("⌂", "▤", "✦", "⌕")[index]) },
+                            label = { Text(label) },
+                            alwaysShowLabel = true
+                        )
+                    }
+                }
+            }
+            Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 16.dp)) {
             if (importState.isImporting) {
                 LinearProgressIndicator(
                     progress = {
@@ -624,6 +727,7 @@ private fun ProjectEditorScreen(
                             }
                             TextButton(onClick = { showNewTopic = true }, enabled = currentArea != null) { Text("Tema +") }
                             TextButton(onClick = { showNewTag = true }) { Text("Etiqueta +") }
+                            TextButton(onClick = { showTemplateEditor = true }) { Text("Plantilla") }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
@@ -654,6 +758,16 @@ private fun ProjectEditorScreen(
                             selected = favoritesOnly,
                             onClick = { favoritesOnly = !favoritesOnly },
                             label = { Text("★ Favoritos") }
+                        )
+                        FilterChip(
+                            selected = highPriorityOnly,
+                            onClick = { highPriorityOnly = !highPriorityOnly },
+                            label = { Text("Prioridad alta") }
+                        )
+                        FilterChip(
+                            selected = charactersWithoutDescription,
+                            onClick = { charactersWithoutDescription = !charactersWithoutDescription },
+                            label = { Text("Personajes sin descripción") }
                         )
                     }
                     Row(
@@ -748,6 +862,53 @@ private fun ProjectEditorScreen(
                         )
                     } else if (organizeMode == "TIMELINE") {
                         FragmentTimeline(fragments = visibleFragments, onEdit = { fragmentToEdit = it })
+                    } else if (isExpandedLayout) {
+                        val detailFragment = visibleFragments.firstOrNull { it.id == selectedFragmentId }
+                            ?: visibleFragments.firstOrNull()
+                        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            LazyColumn(
+                                modifier = Modifier.weight(0.42f).fillMaxHeight(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(visibleFragments, key = { it.id }) { fragment ->
+                                    Card(
+                                        onClick = { selectedFragmentId = fragment.id },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = if (detailFragment?.id == fragment.id) MaterialTheme.colorScheme.secondaryContainer
+                                            else MaterialTheme.colorScheme.surface
+                                        )
+                                    ) {
+                                        Column(Modifier.padding(12.dp)) {
+                                            Text(fragment.title.ifBlank { "Fragmento" }, style = MaterialTheme.typography.titleMedium)
+                                            Text(fragment.text, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                    }
+                                }
+                            }
+                            detailFragment?.let { fragment ->
+                                FragmentDetailPane(
+                                    fragment = fragment,
+                                    modifier = Modifier.weight(0.58f).fillMaxHeight(),
+                                    areas = areas,
+                                    topics = topics,
+                                    tags = tags,
+                                    fragmentAreas = fragmentAreas,
+                                    fragmentTopics = fragmentTopics,
+                                    fragmentTags = fragmentTags,
+                                    onAssignArea = onAssignFragmentArea,
+                                    onRemoveArea = onRemoveFragmentArea,
+                                    onAssignTopic = onAssignFragmentTopic,
+                                    onRemoveTopic = onRemoveFragmentTopic,
+                                    onAssignTag = onAssignTag,
+                                    onRemoveTag = onRemoveTag,
+                                    onEdit = { fragmentToEdit = fragment },
+                                    onSplit = { fragmentToSplit = fragment },
+                                    onMerge = { fragmentToMerge = fragment },
+                                    onDelete = { fragmentToDelete = fragment }
+                                )
+                            }
+                        }
                     } else {
                         LazyColumn(
                             modifier = Modifier.weight(1f),
@@ -801,6 +962,8 @@ private fun ProjectEditorScreen(
                                                 Spacer(Modifier.width(4.dp))
                                                 Text("Editar o mover")
                                             }
+                                            TextButton(onClick = { fragmentToSplit = fragment }) { Text("Dividir") }
+                                            TextButton(onClick = { fragmentToMerge = fragment }) { Text("Unir") }
                                             TextButton(onClick = { fragmentToDelete = fragment }) {
                                                 Icon(Icons.Default.Delete, contentDescription = null)
                                                 Spacer(Modifier.width(4.dp))
@@ -839,8 +1002,10 @@ private fun ProjectEditorScreen(
                     project = project,
                     areas = areas,
                     fragments = fragments,
+                    fragmentAreas = fragmentAreas,
                     pendingRecommendations = recommendations.count { RecommendationStatus.fromStoredValue(it.status) == RecommendationStatus.PENDING },
-                    onContinue = { selectedTab = 0 }
+                    onContinue = { selectedTab = 0 },
+                    onRecommendations = { selectedTab = 1 }
                 )
             } else {
                 Column(Modifier.weight(1f).fillMaxWidth()) {
@@ -852,7 +1017,16 @@ private fun ProjectEditorScreen(
                         singleLine = true
                     )
                     val results = fragments.filter {
-                        globalQuery.isNotBlank() && (it.title.contains(globalQuery, true) || it.text.contains(globalQuery, true))
+                        globalQuery.isNotBlank() && (
+                            it.title.contains(globalQuery, true) ||
+                                it.text.contains(globalQuery, true) ||
+                                it.customFields.contains(globalQuery, true) ||
+                                areas.firstOrNull { area -> area.id == it.areaId }?.name?.contains(globalQuery, true) == true ||
+                                fragmentTags.filter { tagRow -> tagRow.fragmentId == it.id }
+                                    .any { tagRow -> tags.firstOrNull { tag -> tag.id == tagRow.tagId }?.name?.contains(globalQuery, true) == true } ||
+                                fragmentTopics.filter { topicRow -> topicRow.fragmentId == it.id }
+                                    .any { topicRow -> topics.firstOrNull { topic -> topic.id == topicRow.topicId }?.name?.contains(globalQuery, true) == true }
+                        )
                     }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(results, key = { it.id }) { fragment ->
@@ -865,6 +1039,7 @@ private fun ProjectEditorScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -882,6 +1057,10 @@ private fun ProjectEditorScreen(
             initialPriority = editing?.priority ?: 0,
             initialFavorite = editing?.isFavorite ?: false,
             initialCustomFields = editing?.customFields.orEmpty(),
+            historyCount = if (editing == null) 0 else fragmentVersions.size,
+            onShowHistory = {
+                editing?.let { onOpenFragmentHistory(it.id); showFragmentHistory = true }
+            },
             onSave = { areaId, text, title, status, priority, favorite, customFields ->
                 onSaveFragment(
                     editing?.id ?: 0L,
@@ -896,6 +1075,17 @@ private fun ProjectEditorScreen(
                     customFields
                 )
                 showNewFragment = false
+                fragmentToEdit = null
+            }
+        )
+    }
+    if (showFragmentHistory) {
+        FragmentHistoryDialog(
+            versions = fragmentVersions,
+            onDismiss = { showFragmentHistory = false },
+            onRestore = { version ->
+                onRestoreFragmentVersion(version)
+                showFragmentHistory = false
                 fragmentToEdit = null
             }
         )
@@ -923,6 +1113,17 @@ private fun ProjectEditorScreen(
             initialValue = "",
             onDismiss = { showNewTag = false },
             onSave = { name -> onCreateTag(name); showNewTag = false }
+        )
+    }
+    if (showTemplateEditor) {
+        ProjectTemplateDialog(
+            projectType = ProjectType.fromStoredValue(project.type),
+            initialAreas = areas.map { it.name },
+            onDismiss = { showTemplateEditor = false },
+            onSave = { names ->
+                onSaveTemplate(ProjectType.fromStoredValue(project.type), names)
+                showTemplateEditor = false
+            }
         )
     }
     if (showNewConnection) {
@@ -1070,6 +1271,149 @@ private fun ProjectEditorScreen(
             onConfirm = { onDeleteFragment(fragment); fragmentToDelete = null }
         )
     }
+    fragmentToSplit?.let { fragment ->
+        FragmentSplitDialog(
+            fragment = fragment,
+            onDismiss = { fragmentToSplit = null },
+            onSplit = { first, second ->
+                onSplitFragment(fragment.id, first, second)
+                fragmentToSplit = null
+            }
+        )
+    }
+    fragmentToMerge?.let { primary ->
+        FragmentMergeDialog(
+            primary = primary,
+            candidates = fragments.filter { it.id != primary.id },
+            areas = areas,
+            onDismiss = { fragmentToMerge = null },
+            onMerge = { secondaryId ->
+                onMergeFragments(primary.id, secondaryId)
+                fragmentToMerge = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun FragmentSplitDialog(
+    fragment: FragmentEntity,
+    onDismiss: () -> Unit,
+    onSplit: (String, String) -> Unit
+) {
+    val splitIndex = remember(fragment.id) {
+        val middle = fragment.text.length / 2
+        fragment.text.indexOf('\n', middle).takeIf { it > 0 } ?: middle
+    }
+    var first by remember(fragment.id) { mutableStateOf(fragment.text.substring(0, splitIndex).trim()) }
+    var second by remember(fragment.id) { mutableStateOf(fragment.text.substring(splitIndex).trim()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Dividir fragmento") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Revisa las dos partes antes de guardarlas. Las áreas, etiquetas y temas se copiarán a ambas.")
+                OutlinedTextField(first, { first = it }, label = { Text("Primera parte") }, minLines = 3)
+                OutlinedTextField(second, { second = it }, label = { Text("Segunda parte") }, minLines = 3)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSplit(first, second) }, enabled = first.isNotBlank() && second.isNotBlank()) {
+                Text("Dividir y guardar")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun FragmentMergeDialog(
+    primary: FragmentEntity,
+    candidates: List<FragmentEntity>,
+    areas: List<AreaEntity>,
+    onDismiss: () -> Unit,
+    onMerge: (Long) -> Unit
+) {
+    var secondaryId by remember(primary.id) { mutableStateOf<Long?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Unir fragmentos") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("El texto elegido se añadirá al final de «${primary.title.ifBlank { "Fragmento" }}». También se conservarán sus áreas, temas y etiquetas.")
+                FragmentPicker(
+                    title = "Añadir",
+                    fragments = candidates,
+                    areas = areas,
+                    selectedFragmentId = secondaryId,
+                    onSelect = { secondaryId = it }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { secondaryId?.let(onMerge) }, enabled = secondaryId != null) { Text("Unir") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun PdfImportPreviewDialog(
+    preview: PdfImportPreview,
+    onDismiss: () -> Unit,
+    onApply: (Set<Int>) -> Unit
+) {
+    var selected by remember(preview) {
+        mutableStateOf(preview.candidates.filter { it.kind == PdfCandidateKind.NEW }.map { it.index }.toSet())
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Revisar importación") },
+        text = {
+            Column(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(preview.fileName, style = MaterialTheme.typography.titleSmall)
+                if (preview.duplicateFile) {
+                    Text("Este archivo ya se importó en este proyecto. No hay contenido para volver a aplicar.")
+                } else {
+                    Text("${preview.candidates.size} fragmentos detectados. Revisa los repetidos y posibles contradicciones; solo se guardará lo seleccionado.")
+                    LazyColumn(Modifier.weight(1f).heightIn(min = 180.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(preview.candidates, key = { it.index }) { candidate ->
+                            val checked = candidate.index in selected
+                            Card(Modifier.fillMaxWidth()) {
+                                Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Top) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { isChecked ->
+                                            selected = if (isChecked) selected + candidate.index else selected - candidate.index
+                                        }
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        val kindLabel = when (candidate.kind) {
+                                            PdfCandidateKind.NEW -> "Nuevo"
+                                            PdfCandidateKind.DUPLICATE -> "Repetido"
+                                            PdfCandidateKind.POSSIBLE_CONTRADICTION -> "Posible contradicción · revisar"
+                                        }
+                                        Text("$kindLabel · página ${candidate.pageNumber}", style = MaterialTheme.typography.labelMedium)
+                                        Text(candidate.text, maxLines = 5, style = MaterialTheme.typography.bodyMedium)
+                                        candidate.matchedText?.let { match ->
+                                            Text("Coincide con: ${match.replace(Regex("\\s+"), " ").take(180)}", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onApply(selected) },
+                enabled = !preview.duplicateFile && selected.isNotEmpty()
+            ) { Text("Aplicar selección") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(if (preview.duplicateFile) "Cerrar" else "Cancelar") } }
+    )
 }
 
 @Composable
@@ -1077,8 +1421,10 @@ private fun HomeOverview(
     project: ProjectEntity,
     areas: List<AreaEntity>,
     fragments: List<FragmentEntity>,
+    fragmentAreas: List<FragmentAreaEntity>,
     pendingRecommendations: Int,
-    onContinue: () -> Unit
+    onContinue: () -> Unit,
+    onRecommendations: () -> Unit
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
         item {
@@ -1097,10 +1443,15 @@ private fun HomeOverview(
         }
         item { Text("Avance por área", style = MaterialTheme.typography.titleLarge) }
         items(areas, key = { it.id }) { area ->
-            val areaFragments = fragments.filter { it.areaId == area.id }
-            val percent = if (areaFragments.isEmpty()) 0f else areaFragments.count {
-                it.title.isNotBlank() && it.text.isNotBlank() && it.status == "TERMINADO"
-            }.toFloat() / areaFragments.size
+            val areaFragments = fragments.filter { fragment ->
+                fragment.areaId == area.id || fragmentAreas.any { it.fragmentId == fragment.id && it.areaId == area.id }
+            }
+            val completedFields = areaFragments.sumOf { fragment ->
+                (if (fragment.title.isNotBlank()) 1 else 0) +
+                    (if (fragment.text.isNotBlank()) 1 else 0) +
+                    (if (fragment.status != "IDEA") 1 else 0)
+            }
+            val percent = if (areaFragments.isEmpty()) 0f else completedFields.toFloat() / (areaFragments.size * 3f)
             Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(area.name, style = MaterialTheme.typography.bodyLarge)
@@ -1110,7 +1461,7 @@ private fun HomeOverview(
             }
         }
         item {
-            Card(onClick = onContinue, modifier = Modifier.fillMaxWidth()) {
+            Card(onClick = onRecommendations, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column {
                         Text("Recomendaciones pendientes", style = MaterialTheme.typography.titleMedium)
@@ -1200,6 +1551,60 @@ private fun FragmentBoard(
 }
 
 @Composable
+private fun FragmentDetailPane(
+    fragment: FragmentEntity,
+    modifier: Modifier,
+    areas: List<AreaEntity>,
+    topics: List<TopicEntity>,
+    tags: List<TagEntity>,
+    fragmentAreas: List<FragmentAreaEntity>,
+    fragmentTopics: List<FragmentTopicEntity>,
+    fragmentTags: List<FragmentTagEntity>,
+    onAssignArea: (Long, Long) -> Unit,
+    onRemoveArea: (Long, Long) -> Unit,
+    onAssignTopic: (Long, Long) -> Unit,
+    onRemoveTopic: (Long, Long) -> Unit,
+    onAssignTag: (Long, Long) -> Unit,
+    onRemoveTag: (Long, Long) -> Unit,
+    onEdit: () -> Unit,
+    onSplit: () -> Unit,
+    onMerge: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Column(
+        modifier.verticalScroll(rememberScrollState()).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(fragment.title.ifBlank { "Fragmento" }, style = MaterialTheme.typography.headlineSmall)
+        Text(fragment.text, style = MaterialTheme.typography.bodyLarge)
+        if (fragment.customFields.isNotBlank()) Text(fragment.customFields, style = MaterialTheme.typography.bodyMedium)
+        Text("Estado: ${fragment.status.lowercase().replaceFirstChar { it.uppercase() }} · Prioridad ${fragment.priority}")
+        fragment.sourcePage?.let { Text("Página de origen: $it", style = MaterialTheme.typography.labelMedium) }
+        FragmentAssignments(
+            fragment = fragment,
+            areas = areas,
+            topics = topics,
+            tags = tags,
+            fragmentAreas = fragmentAreas,
+            fragmentTopics = fragmentTopics,
+            fragmentTags = fragmentTags,
+            onAssignArea = onAssignArea,
+            onRemoveArea = onRemoveArea,
+            onAssignTopic = onAssignTopic,
+            onRemoveTopic = onRemoveTopic,
+            onAssignTag = onAssignTag,
+            onRemoveTag = onRemoveTag
+        )
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = onEdit) { Text("Editar") }
+            TextButton(onClick = onSplit) { Text("Dividir") }
+            TextButton(onClick = onMerge) { Text("Unir") }
+            TextButton(onClick = onDelete) { Text("Eliminar") }
+        }
+    }
+}
+
+@Composable
 private fun FragmentAssignments(
     fragment: FragmentEntity,
     areas: List<AreaEntity>,
@@ -1278,6 +1683,50 @@ private fun topicDepth(topic: TopicEntity, topics: List<TopicEntity>, visited: S
     return 1 + topicDepth(parent, topics, visited + topic.id)
 }
 
+private fun topicAndDescendants(topicId: Long, topics: List<TopicEntity>): Set<Long> {
+    val result = mutableSetOf(topicId)
+    var frontier = setOf(topicId)
+    while (frontier.isNotEmpty()) {
+        frontier = topics.filter { it.parentTopicId in frontier && it.id !in result }.map { it.id }.toSet()
+        result += frontier
+    }
+    return result
+}
+
+@Composable
+private fun FragmentHistoryDialog(
+    versions: List<FragmentVersionEntity>,
+    onDismiss: () -> Unit,
+    onRestore: (FragmentVersionEntity) -> Unit
+) {
+    val formatter = remember { SimpleDateFormat("d MMM yyyy · HH:mm", Locale.getDefault()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Historial de versiones") },
+        text = {
+            if (versions.isEmpty()) {
+                Text("Todavía no hay cambios guardados en el historial.")
+            } else {
+                LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(versions, key = { it.id }) { version ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(formatter.format(Date(version.savedAt)), style = MaterialTheme.typography.labelMedium)
+                                Text(version.title.ifBlank { "Sin título" }, style = MaterialTheme.typography.titleSmall)
+                                Text(version.text, maxLines = 4, style = MaterialTheme.typography.bodyMedium)
+                                TextButton(onClick = { onRestore(version) }, modifier = Modifier.align(Alignment.End)) {
+                                    Text("Restaurar esta versión")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } }
+    )
+}
+
 @Composable
 private fun FragmentDialog(
     title: String,
@@ -1288,6 +1737,8 @@ private fun FragmentDialog(
     initialPriority: Int,
     initialFavorite: Boolean,
     initialCustomFields: String,
+    historyCount: Int,
+    onShowHistory: () -> Unit,
     areas: List<AreaEntity>,
     onDismiss: () -> Unit,
     onSave: (Long?, String, String, String, Int, Boolean, String) -> Unit
@@ -1366,6 +1817,9 @@ private fun FragmentDialog(
                         }
                     }
                 }
+                if (historyCount > 0) {
+                    TextButton(onClick = onShowHistory) { Text("Ver historial · $historyCount versiones") }
+                }
             }
         },
         confirmButton = {
@@ -1424,11 +1878,14 @@ private fun ConfirmDialog(
 private fun SettingsDialog(
     backendUrl: String,
     theme: ThemePreference,
+    fontScale: Float,
     onDismiss: () -> Unit,
     onSaveBackendUrl: (String) -> Unit,
-    onSaveTheme: (ThemePreference) -> Unit
+    onSaveTheme: (ThemePreference) -> Unit,
+    onSaveFontScale: (Float) -> Unit
 ) {
     var url by remember(backendUrl) { mutableStateOf(backendUrl) }
+    var selectedFontScale by remember(fontScale) { mutableStateOf(fontScale) }
     var expanded by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -1464,12 +1921,20 @@ private fun SettingsDialog(
                         }
                     }
                 }
+                Text("Tamaño del texto · ${(selectedFontScale * 100).toInt()} %")
+                Slider(
+                    value = selectedFontScale,
+                    onValueChange = { selectedFontScale = it },
+                    valueRange = 0.85f..1.3f,
+                    steps = 2
+                )
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
                     onSaveBackendUrl(url)
+                    onSaveFontScale(selectedFontScale)
                     onDismiss()
                 }
             ) { Text("Guardar") }

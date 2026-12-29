@@ -294,3 +294,31 @@ data class RecommendationEntity(
     val createdAt: Long,
     val completedFragmentId: Long? = null
 )
+
+@Entity(
+    tableName = "fragment_versions",
+    foreignKeys = [
+        ForeignKey(
+            entity = FragmentEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["fragmentId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("fragmentId")]
+)
+data class FragmentVersionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val fragmentId: Long,
+    val title: String,
+    val text: String,
+    val areaId: Long?,
+    val sourcePage: Int?,
+    val sortOrder: Int,
+    val contentHash: String?,
+    val status: String,
+    val priority: Int,
+    val isFavorite: Boolean,
+    val customFields: String,
+    val savedAt: Long
+)

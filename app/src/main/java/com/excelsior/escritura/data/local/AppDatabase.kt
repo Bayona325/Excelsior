@@ -19,9 +19,10 @@ import androidx.room.RoomDatabase
         FragmentAreaEntity::class,
         FragmentTopicEntity::class,
         TagEntity::class,
-        FragmentTagEntity::class
+        FragmentTagEntity::class,
+        FragmentVersionEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -185,6 +186,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS fragment_versions (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, fragmentId INTEGER NOT NULL, " +
+                        "title TEXT NOT NULL, text TEXT NOT NULL, areaId INTEGER, sourcePage INTEGER, " +
+                        "sortOrder INTEGER NOT NULL, contentHash TEXT, status TEXT NOT NULL, " +
+                        "priority INTEGER NOT NULL, isFavorite INTEGER NOT NULL, customFields TEXT NOT NULL, " +
+                        "savedAt INTEGER NOT NULL, " +
+                        "FOREIGN KEY(fragmentId) REFERENCES fragments(id) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_fragment_versions_fragmentId ON fragment_versions(fragmentId)")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -194,7 +210,9 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "excelsior.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                ).addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7
+                )
                     .build().also { instance = it }
             }
     }

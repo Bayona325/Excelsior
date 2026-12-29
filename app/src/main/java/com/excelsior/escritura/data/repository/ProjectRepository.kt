@@ -10,6 +10,7 @@ import com.excelsior.escritura.data.local.FragmentEntity
 import com.excelsior.escritura.data.local.FragmentAreaEntity
 import com.excelsior.escritura.data.local.FragmentTagEntity
 import com.excelsior.escritura.data.local.FragmentTopicEntity
+import com.excelsior.escritura.data.local.FragmentVersionEntity
 import com.excelsior.escritura.data.local.ImportSourceEntity
 import com.excelsior.escritura.data.local.ProjectEntity
 import com.excelsior.escritura.data.local.RecommendationEntity
@@ -54,20 +55,29 @@ class ProjectRepository(private val database: AppDatabase) {
     fun observeFragmentTags(projectId: Long): Flow<List<FragmentTagEntity>> =
         dao.observeFragmentTags(projectId)
 
+    fun observeFragmentVersions(fragmentId: Long): Flow<List<FragmentVersionEntity>> =
+        dao.observeFragmentVersions(fragmentId)
+
     suspend fun getExportData(projectId: Long): ProjectExportData = database.withTransaction {
         val project = requireNotNull(dao.getProject(projectId)) {
             "No se encontró el proyecto que quieres exportar."
         }
-        ProjectExportData(project, dao.getAreas(projectId), dao.getFragments(projectId))
+        ProjectExportData(
+            project,
+            dao.getAreas(projectId),
+            dao.getFragments(projectId),
+            dao.getFragmentAreas(projectId)
+        )
     }
 
-    suspend fun createProject(name: String, type: ProjectType) {
+    suspend fun createProject(name: String, type: ProjectType, templateAreas: List<String>? = null) {
         val now = System.currentTimeMillis()
         database.withTransaction {
             val projectId = dao.insertProject(
                 ProjectEntity(name = name.trim(), type = type.name, createdAt = now, updatedAt = now)
             )
-            (suggestedAreas(type) + standardWorldAreas).distinct().forEachIndexed { index, areaName ->
+            val initialAreas = templateAreas?.takeIf { it.isNotEmpty() } ?: (suggestedAreas(type) + standardWorldAreas)
+            initialAreas.distinct().forEachIndexed { index, areaName ->
                 dao.insertArea(
                     AreaEntity(
                         projectId = projectId,
@@ -195,25 +205,194 @@ class ProjectRepository(private val database: AppDatabase) {
         touchProject(fragment.projectId)
     }
 
-    suspend fun saveFragment(fragment: FragmentEntity) {
+    suspend fun saveFragment(fragment: FragmentEntity) = database.withTransaction {
         if (fragment.id == 0L) {
             val nextOrder = (dao.getLastFragmentOrder(fragment.projectId) ?: -1) + 1
             dao.insertFragment(fragment.copy(sortOrder = nextOrder, updatedAt = System.currentTimeMillis()))
         } else {
+            dao.getFragment(fragment.id)?.let { existing ->
+                if (existing.versionedContent() != fragment.versionedContent()) {
+                    dao.insertFragmentVersion(existing.toVersion())
+                    trimFragmentHistory(existing.id)
+                }
+            }
             dao.updateFragment(fragment.copy(updatedAt = System.currentTimeMillis()))
         }
         touchProject(fragment.projectId)
     }
 
-    suspend fun saveImportedPdf(
+    suspend fun restoreFragmentVersion(versionId: Long) = database.withTransaction {
+        val version = requireNotNull(dao.getFragmentVersion(versionId)) { "No se encontró la versión seleccionada." }
+        val current = requireNotNull(dao.getFragment(version.fragmentId)) { "El fragmento ya no existe." }
+        dao.insertFragmentVersion(current.toVersion())
+        dao.updateFragment(
+            current.copy(
+                title = version.title,
+                text = version.text,
+                areaId = version.areaId,
+                sourcePage = version.sourcePage,
+                sortOrder = version.sortOrder,
+                contentHash = version.contentHash,
+                status = version.status,
+                priority = version.priority,
+                isFavorite = version.isFavorite,
+                customFields = version.customFields,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        dao.deleteFragmentVersion(version)
+        trimFragmentHistory(current.id)
+        touchProject(current.projectId)
+    }
+
+    private suspend fun trimFragmentHistory(fragmentId: Long) {
+        dao.getFragmentVersions(fragmentId).drop(MAX_FRAGMENT_VERSIONS).forEach { dao.deleteFragmentVersion(it) }
+    }
+
+    private fun FragmentEntity.toVersion() = FragmentVersionEntity(
+        fragmentId = id,
+        title = title,
+        text = text,
+        areaId = areaId,
+        sourcePage = sourcePage,
+        sortOrder = sortOrder,
+        contentHash = contentHash,
+        status = status,
+        priority = priority,
+        isFavorite = isFavorite,
+        customFields = customFields,
+        savedAt = System.currentTimeMillis()
+    )
+
+    private fun FragmentEntity.versionedContent() = listOf(
+        title, text, areaId, sourcePage, contentHash, status, priority, isFavorite, customFields
+    )
+
+    suspend fun splitFragment(fragmentId: Long, firstText: String, secondText: String): Long =
+        database.withTransaction {
+            require(firstText.isNotBlank() && secondText.isNotBlank()) {
+                "Las dos partes del fragmento deben contener texto."
+            }
+            val original = requireNotNull(dao.getFragment(fragmentId)) {
+                "No se encontró el fragmento que quieres dividir."
+            }
+            dao.updateFragment(original.copy(text = firstText.trim(), contentHash = null, updatedAt = System.currentTimeMillis()))
+            val nextOrder = (dao.getLastFragmentOrder(original.projectId) ?: original.sortOrder) + 1
+            val newId = dao.insertFragment(
+                original.copy(
+                    id = 0,
+                    title = original.title.takeIf { it.isNotBlank() }?.let { "$it · continuación" } ?: "Continuación",
+                    text = secondText.trim(),
+                    sortOrder = nextOrder,
+                    updatedAt = System.currentTimeMillis(),
+                    contentHash = null
+                )
+            )
+            dao.getAssignedAreaIds(fragmentId).forEach { areaId ->
+                dao.insertFragmentArea(FragmentAreaEntity(fragmentId = newId, areaId = areaId))
+            }
+            dao.getAssignedTopicIds(fragmentId).forEach { topicId ->
+                dao.insertFragmentTopic(FragmentTopicEntity(fragmentId = newId, topicId = topicId))
+            }
+            dao.getAssignedTagIds(fragmentId).forEach { tagId ->
+                dao.insertFragmentTag(FragmentTagEntity(fragmentId = newId, tagId = tagId))
+            }
+            touchProject(original.projectId)
+            newId
+        }
+
+    suspend fun mergeFragments(primaryId: Long, secondaryId: Long) = database.withTransaction {
+        require(primaryId != secondaryId) { "Elige dos fragmentos distintos." }
+        val primary = requireNotNull(dao.getFragment(primaryId)) { "No se encontró el primer fragmento." }
+        val secondary = requireNotNull(dao.getFragment(secondaryId)) { "No se encontró el segundo fragmento." }
+        require(primary.projectId == secondary.projectId) { "Los fragmentos deben pertenecer al mismo proyecto." }
+        val mergedText = listOf(primary.text.trim(), secondary.text.trim()).filter { it.isNotBlank() }.joinToString("\n\n")
+        dao.updateFragment(
+            primary.copy(
+                title = primary.title.ifBlank { secondary.title },
+                text = mergedText,
+                priority = maxOf(primary.priority, secondary.priority),
+                isFavorite = primary.isFavorite || secondary.isFavorite,
+                customFields = listOf(primary.customFields, secondary.customFields)
+                    .filter { it.isNotBlank() }.distinct().joinToString("\n"),
+                contentHash = null,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        secondary.areaId?.takeIf { it != primary.areaId }?.let { areaId ->
+            dao.insertFragmentArea(FragmentAreaEntity(fragmentId = primaryId, areaId = areaId))
+        }
+        dao.getAssignedAreaIds(secondaryId).forEach { areaId ->
+            dao.insertFragmentArea(FragmentAreaEntity(fragmentId = primaryId, areaId = areaId))
+        }
+        dao.getAssignedTopicIds(secondaryId).forEach { topicId ->
+            dao.insertFragmentTopic(FragmentTopicEntity(fragmentId = primaryId, topicId = topicId))
+        }
+        dao.getAssignedTagIds(secondaryId).forEach { tagId ->
+            dao.insertFragmentTag(FragmentTagEntity(fragmentId = primaryId, tagId = tagId))
+        }
+        dao.getConnectionsForFragment(secondaryId).forEach { connection ->
+            val sourceId = if (connection.sourceFragmentId == secondaryId) primaryId else connection.sourceFragmentId
+            val targetId = if (connection.targetFragmentId == secondaryId) primaryId else connection.targetFragmentId
+            if (sourceId != targetId) {
+                dao.insertConnectionIgnoringConflict(connection.copy(
+                    id = 0,
+                    sourceFragmentId = sourceId,
+                    targetFragmentId = targetId
+                ))
+            }
+            dao.deleteConnection(connection)
+        }
+        dao.deleteFragment(secondary)
+        touchProject(primary.projectId)
+    }
+
+    suspend fun previewPdfImport(
         projectId: Long,
         fileName: String,
         result: PdfImportResult
+    ): PdfImportPreview {
+        val duplicateFile = dao.findImportSource(projectId, result.fileHash) != null
+        val existing = dao.getFragments(projectId)
+        val candidates = mutableListOf<PdfImportCandidate>()
+        val seenInDocument = mutableMapOf<String, String>()
+        var index = 0
+        result.pages.forEach { page ->
+            TextSegmenter.split(page.text).forEach { rawText ->
+                val text = rawText.trim()
+                if (text.isNotBlank()) {
+                    val hash = normalizedContentHash(text)
+                    val exact = existing.firstOrNull { fragment ->
+                        normalizedContentHash(fragment.text) == hash
+                    }?.text ?: seenInDocument[hash]
+                    val possibleConflict = if (exact == null && !duplicateFile) {
+                        existing.firstNotNullOfOrNull { fragment ->
+                            fragment.text.takeIf { looksContradictory(it, text) }
+                        }
+                    } else null
+                    val kind = when {
+                        duplicateFile || exact != null -> PdfCandidateKind.DUPLICATE
+                        possibleConflict != null -> PdfCandidateKind.POSSIBLE_CONTRADICTION
+                        else -> PdfCandidateKind.NEW
+                    }
+                    candidates += PdfImportCandidate(index++, page.pageNumber, text, kind, possibleConflict ?: exact)
+                    seenInDocument.putIfAbsent(hash, text)
+                }
+            }
+        }
+        return PdfImportPreview(fileName, duplicateFile, candidates)
+    }
+
+    suspend fun saveImportedPdf(
+        projectId: Long,
+        fileName: String,
+        result: PdfImportResult,
+        selectedIndexes: Set<Int>? = null
     ): PdfImportSummary = database.withTransaction {
         if (dao.findImportSource(projectId, result.fileHash) != null) {
             return@withTransaction PdfImportSummary(duplicateFile = true, importedFragments = 0)
         }
-        if (result.pages.isEmpty()) {
+        if (result.pages.isEmpty() || selectedIndexes?.isEmpty() == true) {
             return@withTransaction PdfImportSummary(duplicateFile = false, importedFragments = 0)
         }
 
@@ -227,28 +406,49 @@ class ProjectRepository(private val database: AppDatabase) {
         )
         var nextOrder = (dao.getLastFragmentOrder(projectId) ?: -1) + 1
         var importedFragments = 0
+        var candidateIndex = 0
         result.pages.forEach { page ->
             TextSegmenter.split(page.text).forEach { content ->
                 if (content.isNotBlank()) {
-                    val normalizedContent = content.trim()
-                    val insertedId = dao.insertImportedFragment(
-                        FragmentEntity(
-                            projectId = projectId,
-                            areaId = null,
-                            text = content,
-                            sourcePage = page.pageNumber,
-                            sortOrder = nextOrder++,
-                            updatedAt = System.currentTimeMillis(),
-                            contentHash = normalizedContentHash(normalizedContent)
+                    val currentIndex = candidateIndex++
+                    if (selectedIndexes == null || currentIndex in selectedIndexes) {
+                        val normalizedContent = content.trim()
+                        val insertedId = dao.insertImportedFragment(
+                            FragmentEntity(
+                                projectId = projectId,
+                                areaId = null,
+                                text = content,
+                                sourcePage = page.pageNumber,
+                                sortOrder = nextOrder++,
+                                updatedAt = System.currentTimeMillis(),
+                                contentHash = normalizedContentHash(normalizedContent)
+                            )
                         )
-                    )
-                    if (insertedId != -1L) importedFragments++
+                        if (insertedId != -1L) importedFragments++
+                    }
                 }
             }
         }
         touchProject(projectId)
         PdfImportSummary(duplicateFile = false, importedFragments = importedFragments)
     }
+
+    private fun looksContradictory(first: String, second: String): Boolean {
+        val firstWords = meaningfulWords(first)
+        val secondWords = meaningfulWords(second)
+        if (firstWords.isEmpty() || secondWords.isEmpty()) return false
+        val union = firstWords union secondWords
+        val overlap = (firstWords intersect secondWords).size.toDouble() / union.size
+        return overlap >= 0.72 && containsNegation(first) != containsNegation(second)
+    }
+
+    private fun meaningfulWords(text: String): Set<String> = text.lowercase(Locale.ROOT)
+        .split(Regex("[^\\p{L}\\p{N}]+"))
+        .filter { it.length > 2 && it !in IMPORT_STOP_WORDS }
+        .toSet()
+
+    private fun containsNegation(text: String): Boolean =
+        Regex("\\b(no|nunca|jamás|jamas|sin|tampoco)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)
 
     suspend fun applyClassifications(
         projectId: Long,
@@ -458,13 +658,36 @@ class ProjectRepository(private val database: AppDatabase) {
 
     private companion object {
         const val MAX_CONNECTION_LABEL_LENGTH = 80
+        const val MAX_FRAGMENT_VERSIONS = 30
+        val IMPORT_STOP_WORDS = setOf(
+            "para", "con", "por", "una", "uno", "unos", "unas", "que", "del", "las", "los",
+            "como", "desde", "hasta", "sobre", "entre", "este", "esta", "estos", "estas",
+            "ella", "ellas", "ellos", "ella", "tiene", "tienen", "había", "habian", "será", "sera"
+        )
     }
 }
 
 data class PdfImportSummary(val duplicateFile: Boolean, val importedFragments: Int)
 
+enum class PdfCandidateKind { NEW, DUPLICATE, POSSIBLE_CONTRADICTION }
+
+data class PdfImportCandidate(
+    val index: Int,
+    val pageNumber: Int,
+    val text: String,
+    val kind: PdfCandidateKind,
+    val matchedText: String? = null
+)
+
+data class PdfImportPreview(
+    val fileName: String,
+    val duplicateFile: Boolean,
+    val candidates: List<PdfImportCandidate>
+)
+
 data class ProjectExportData(
     val project: ProjectEntity,
     val areas: List<AreaEntity>,
-    val fragments: List<FragmentEntity>
+    val fragments: List<FragmentEntity>,
+    val fragmentAreas: List<FragmentAreaEntity>
 )

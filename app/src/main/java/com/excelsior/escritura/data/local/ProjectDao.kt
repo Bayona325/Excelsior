@@ -85,11 +85,32 @@ interface ProjectDao {
     @Delete
     suspend fun deleteFragment(fragment: FragmentEntity)
 
+    @Query("SELECT * FROM fragment_versions WHERE fragmentId = :fragmentId ORDER BY savedAt DESC, id DESC")
+    fun observeFragmentVersions(fragmentId: Long): Flow<List<FragmentVersionEntity>>
+
+    @Query("SELECT * FROM fragment_versions WHERE fragmentId = :fragmentId ORDER BY savedAt DESC, id DESC")
+    suspend fun getFragmentVersions(fragmentId: Long): List<FragmentVersionEntity>
+
+    @Query("SELECT * FROM fragment_versions WHERE id = :versionId LIMIT 1")
+    suspend fun getFragmentVersion(versionId: Long): FragmentVersionEntity?
+
+    @Insert
+    suspend fun insertFragmentVersion(version: FragmentVersionEntity)
+
+    @Delete
+    suspend fun deleteFragmentVersion(version: FragmentVersionEntity)
+
     @Query("SELECT * FROM fragment_areas WHERE fragmentId IN (SELECT id FROM fragments WHERE projectId = :projectId)")
     fun observeFragmentAreas(projectId: Long): Flow<List<FragmentAreaEntity>>
 
+    @Query("SELECT * FROM fragment_areas WHERE fragmentId IN (SELECT id FROM fragments WHERE projectId = :projectId)")
+    suspend fun getFragmentAreas(projectId: Long): List<FragmentAreaEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertFragmentArea(assignment: FragmentAreaEntity): Long
+
+    @Query("SELECT areaId FROM fragment_areas WHERE fragmentId = :fragmentId")
+    suspend fun getAssignedAreaIds(fragmentId: Long): List<Long>
 
     @Query("DELETE FROM fragment_areas WHERE fragmentId = :fragmentId AND areaId = :areaId")
     suspend fun deleteFragmentArea(fragmentId: Long, areaId: Long)
@@ -99,6 +120,9 @@ interface ProjectDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertFragmentTopic(assignment: FragmentTopicEntity): Long
+
+    @Query("SELECT topicId FROM fragment_topics WHERE fragmentId = :fragmentId")
+    suspend fun getAssignedTopicIds(fragmentId: Long): List<Long>
 
     @Query("DELETE FROM fragment_topics WHERE fragmentId = :fragmentId AND topicId = :topicId")
     suspend fun deleteFragmentTopic(fragmentId: Long, topicId: Long)
@@ -121,14 +145,23 @@ interface ProjectDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertFragmentTag(assignment: FragmentTagEntity): Long
 
+    @Query("SELECT tagId FROM fragment_tags WHERE fragmentId = :fragmentId")
+    suspend fun getAssignedTagIds(fragmentId: Long): List<Long>
+
     @Query("DELETE FROM fragment_tags WHERE fragmentId = :fragmentId AND tagId = :tagId")
     suspend fun deleteFragmentTag(fragmentId: Long, tagId: Long)
 
     @Query("SELECT * FROM connections WHERE projectId = :projectId ORDER BY createdAt DESC, id DESC")
     fun observeConnections(projectId: Long): Flow<List<ConnectionEntity>>
 
+    @Query("SELECT * FROM connections WHERE sourceFragmentId = :fragmentId OR targetFragmentId = :fragmentId")
+    suspend fun getConnectionsForFragment(fragmentId: Long): List<ConnectionEntity>
+
     @Insert
     suspend fun insertConnection(connection: ConnectionEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertConnectionIgnoringConflict(connection: ConnectionEntity): Long
 
     @Update
     suspend fun updateConnection(connection: ConnectionEntity)

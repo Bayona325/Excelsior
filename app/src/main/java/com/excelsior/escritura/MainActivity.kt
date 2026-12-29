@@ -31,7 +31,8 @@ class MainActivity : ComponentActivity() {
         setTheme(R.style.Theme_Excelsior_App)
         setContent {
             val theme by viewModel.theme.collectAsStateWithLifecycle()
-            EscrituraTheme(theme) {
+            val fontScale by viewModel.fontScale.collectAsStateWithLifecycle()
+            EscrituraTheme(theme, fontScale) {
                 Surface(color = MaterialTheme.colorScheme.background) {
                     EscrituraApp(viewModel)
                 }

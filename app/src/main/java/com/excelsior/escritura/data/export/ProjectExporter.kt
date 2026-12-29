@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import com.excelsior.escritura.data.local.AreaEntity
 import com.excelsior.escritura.data.local.FragmentEntity
+import com.excelsior.escritura.data.local.FragmentAreaEntity
 import com.excelsior.escritura.data.repository.ProjectRepository
 import com.excelsior.escritura.domain.model.ProjectType
 import kotlinx.coroutines.Dispatchers
@@ -32,13 +33,16 @@ class ProjectExporter(
                 ?: throw IOException("No se pudo abrir el destino de exportación.")
             output.use {
                 when (format) {
-                    ExportFormat.PDF -> writePdf(it, data.project.name, data.project.type, data.areas, data.fragments)
+                    ExportFormat.PDF -> writePdf(
+                        it, data.project.name, data.project.type, data.areas, data.fragments, data.fragmentAreas
+                    )
                     ExportFormat.DOCX -> DocxDocumentWriter.write(
                         it,
                         data.project.name,
                         data.project.type,
                         data.areas,
-                        data.fragments
+                        data.fragments,
+                        data.fragmentAreas
                     )
                 }
             }
@@ -49,11 +53,12 @@ class ProjectExporter(
         projectName: String,
         projectType: String,
         areas: List<AreaEntity>,
-        fragments: List<FragmentEntity>
+        fragments: List<FragmentEntity>,
+        fragmentAreas: List<FragmentAreaEntity>
     ) {
         val document = PdfDocument()
         try {
-            PdfWriter(document, projectName, projectType, areas, fragments).write()
+            PdfWriter(document, projectName, projectType, areas, fragments, fragmentAreas).write()
             document.writeTo(output)
         } finally {
             document.close()
@@ -68,7 +73,8 @@ internal object DocxDocumentWriter {
         projectName: String,
         projectType: String,
         areas: List<AreaEntity>,
-        fragments: List<FragmentEntity>
+        fragments: List<FragmentEntity>,
+        fragmentAreas: List<FragmentAreaEntity>
     ) {
         ZipOutputStream(output, Charsets.UTF_8).use { zip ->
             zip.writeEntry(
@@ -87,7 +93,7 @@ internal object DocxDocumentWriter {
                     <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
                     </Relationships>""".trimIndent()
             )
-            zip.writeEntry("word/document.xml", createDocumentXml(projectName, projectType, areas, fragments))
+            zip.writeEntry("word/document.xml", createDocumentXml(projectName, projectType, areas, fragments, fragmentAreas))
         }
     }
 
@@ -95,16 +101,20 @@ internal object DocxDocumentWriter {
         projectName: String,
         projectType: String,
         areas: List<AreaEntity>,
-        fragments: List<FragmentEntity>
+        fragments: List<FragmentEntity>,
+        fragmentAreas: List<FragmentAreaEntity>
     ): String = buildString {
         append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
         append("""<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>""")
         append(paragraph(projectName, bold = true, size = 36))
         append(paragraph(ProjectType.fromStoredValue(projectType).label, size = 24))
         append(paragraph(""))
-        appendAreaContent("Sin clasificar", fragments.filter { it.areaId == null })
+        val linkedAreaIds = fragmentAreas.groupBy { it.fragmentId }.mapValues { (_, rows) -> rows.map { it.areaId }.toSet() }
+        appendAreaContent("Sin clasificar", fragments.filter { it.areaId == null && linkedAreaIds[it.id].isNullOrEmpty() })
         areas.forEach { area ->
-            appendAreaContent(area, fragments.filter { it.areaId == area.id })
+            appendAreaContent(area, fragments.filter {
+                it.areaId == area.id || area.id in linkedAreaIds[it.id].orEmpty()
+            }.distinctBy { it.id })
         }
         append(
             """<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"""
@@ -123,6 +133,7 @@ internal object DocxDocumentWriter {
         } else {
             fragments.forEach { fragment ->
                 append(paragraph(fragment.text))
+                if (fragment.customFields.isNotBlank()) append(paragraph(fragment.customFields, italic = true))
                 fragment.sourcePage?.let { append(paragraph("Página de origen: $it", italic = true, size = 18)) }
             }
         }
@@ -159,7 +170,8 @@ private class PdfWriter(
     private val projectName: String,
     private val projectType: String,
     private val areas: List<AreaEntity>,
-    private val fragments: List<FragmentEntity>
+    private val fragments: List<FragmentEntity>,
+    private val fragmentAreas: List<FragmentAreaEntity>
 ) {
     private val pageWidth = 595
     private val pageHeight = 842
@@ -174,9 +186,12 @@ private class PdfWriter(
         drawText(projectName, titlePaint)
         drawText(ProjectType.fromStoredValue(projectType).label, subtitlePaint)
         drawText("", bodyPaint)
-        drawArea("Sin clasificar", fragments.filter { it.areaId == null })
+        val linkedAreaIds = fragmentAreas.groupBy { it.fragmentId }.mapValues { (_, rows) -> rows.map { it.areaId }.toSet() }
+        drawArea("Sin clasificar", fragments.filter { it.areaId == null && linkedAreaIds[it.id].isNullOrEmpty() })
         areas.forEach { area ->
-            drawArea(area.name, fragments.filter { it.areaId == area.id })
+            drawArea(area.name, fragments.filter {
+                it.areaId == area.id || area.id in linkedAreaIds[it.id].orEmpty()
+            }.distinctBy { it.id })
         }
         document.finishPage(page)
     }
@@ -189,6 +204,9 @@ private class PdfWriter(
         } else {
             areaFragments.forEach { fragment ->
                 wrap(fragment.text, bodyPaint).forEach { line -> drawText(line, bodyPaint) }
+                if (fragment.customFields.isNotBlank()) {
+                    wrap(fragment.customFields, sourcePaint).forEach { line -> drawText(line, sourcePaint) }
+                }
                 fragment.sourcePage?.let { drawText("Página de origen: $it", sourcePaint) }
                 y += 8f
             }

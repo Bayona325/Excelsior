@@ -11,16 +11,19 @@ import com.excelsior.escritura.data.local.FragmentEntity
 import com.excelsior.escritura.data.local.FragmentAreaEntity
 import com.excelsior.escritura.data.local.FragmentTagEntity
 import com.excelsior.escritura.data.local.FragmentTopicEntity
+import com.excelsior.escritura.data.local.FragmentVersionEntity
 import com.excelsior.escritura.data.local.ProjectEntity
 import com.excelsior.escritura.data.local.RecommendationEntity
 import com.excelsior.escritura.data.local.TagEntity
 import com.excelsior.escritura.data.local.TopicEntity
 import com.excelsior.escritura.data.importer.PdfImporter
+import com.excelsior.escritura.data.importer.PdfImportResult
 import com.excelsior.escritura.data.export.ExportFormat
 import com.excelsior.escritura.data.export.ProjectExporter
 import com.excelsior.escritura.data.settings.ThemePreference
 import com.excelsior.escritura.data.settings.UserPreferencesRepository
 import com.excelsior.escritura.data.repository.ProjectRepository
+import com.excelsior.escritura.data.repository.PdfImportPreview
 import com.excelsior.escritura.domain.model.ClassificationProposal
 import com.excelsior.escritura.domain.model.ProjectType
 import com.excelsior.escritura.domain.model.RecommendationStatus
@@ -50,6 +53,7 @@ class AppViewModel(
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage
     private val _pdfImportState = MutableStateFlow(PdfImportUiState())
+    private var pendingPdfImport: PendingPdfImport? = null
     val pdfImportState: StateFlow<PdfImportUiState> = _pdfImportState
     private val _classificationState = MutableStateFlow(ClassificationUiState())
     val classificationState: StateFlow<ClassificationUiState> = _classificationState.asStateFlow()
@@ -61,10 +65,13 @@ class AppViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
     val theme: StateFlow<ThemePreference> = preferences.theme
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemePreference.SYSTEM)
+    val fontScale: StateFlow<Float> = preferences.fontScale
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 1f)
     val projects: StateFlow<List<ProjectEntity>> = repository.observeProjects()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val selectedProjectId = MutableStateFlow<Long?>(null)
+    private val selectedHistoryFragmentId = MutableStateFlow<Long?>(null)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val areas: StateFlow<List<AreaEntity>> = selectedProjectId
@@ -129,6 +136,13 @@ class AppViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val fragmentVersions: StateFlow<List<FragmentVersionEntity>> = selectedHistoryFragmentId
+        .flatMapLatest { fragmentId ->
+            if (fragmentId == null) flowOf(emptyList()) else repository.observeFragmentVersions(fragmentId)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     fun openProject(project: ProjectEntity) {
         selectedProjectId.value = project.id
         runDatabaseAction { repository.ensureStandardAreas(project.id) }
@@ -136,7 +150,15 @@ class AppViewModel(
 
     fun closeProject() {
         selectedProjectId.value = null
+        selectedHistoryFragmentId.value = null
     }
+
+    fun openFragmentHistory(fragmentId: Long) {
+        selectedHistoryFragmentId.value = fragmentId
+    }
+
+    fun restoreFragmentVersion(version: FragmentVersionEntity) =
+        runDatabaseAction { repository.restoreFragmentVersion(version.id) }
 
     fun clearError() {
         _errorMessage.value = null
@@ -144,6 +166,36 @@ class AppViewModel(
 
     fun clearPdfImportMessage() {
         _pdfImportState.value = _pdfImportState.value.copy(message = null)
+    }
+
+    fun cancelPdfImportPreview() {
+        pendingPdfImport = null
+        _pdfImportState.value = PdfImportUiState()
+    }
+
+    fun applyPdfImportPreview(selectedIndexes: Set<Int>) = viewModelScope.launch {
+        val pending = pendingPdfImport ?: return@launch
+        try {
+            val summary = repository.saveImportedPdf(
+                pending.projectId,
+                pending.fileName,
+                pending.result,
+                selectedIndexes
+            )
+            val message = when {
+                summary.duplicateFile -> "Este PDF ya se había importado en este proyecto."
+                summary.importedFragments == 0 -> "No se añadieron fragmentos."
+                else -> "Se importaron ${summary.importedFragments} fragmentos."
+            }
+            pendingPdfImport = null
+            _pdfImportState.value = PdfImportUiState(message = message)
+        } catch (error: SQLiteException) {
+            _pdfImportState.value = PdfImportUiState(
+                message = error.localizedMessage ?: "No se pudo guardar el contenido seleccionado."
+            )
+        } catch (error: IllegalArgumentException) {
+            _pdfImportState.value = PdfImportUiState(message = error.localizedMessage ?: "La selección no es válida.")
+        }
     }
 
     fun clearClassificationMessage() {
@@ -176,6 +228,22 @@ class AppViewModel(
             preferences.saveTheme(value)
         } catch (error: IOException) {
             _errorMessage.value = error.localizedMessage ?: "No se pudo guardar el tema."
+        }
+    }
+
+    fun saveFontScale(value: Float) = viewModelScope.launch {
+        try {
+            preferences.saveFontScale(value)
+        } catch (error: IOException) {
+            _errorMessage.value = error.localizedMessage ?: "No se pudo guardar el tamaño de texto."
+        }
+    }
+
+    fun saveProjectTemplate(type: ProjectType, areaNames: List<String>) = viewModelScope.launch {
+        try {
+            preferences.saveProjectTemplate(type, areaNames)
+        } catch (error: IOException) {
+            _errorMessage.value = error.localizedMessage ?: "No se pudo guardar la plantilla."
         }
     }
 
@@ -321,8 +389,18 @@ class AppViewModel(
         }
     }
 
-    fun createProject(name: String, type: ProjectType) =
-        runDatabaseAction { repository.createProject(name, type) }
+    fun createProject(name: String, type: ProjectType) = viewModelScope.launch {
+        try {
+            val template = preferences.getProjectTemplate(type)
+            repository.createProject(name, type, template)
+        } catch (error: IOException) {
+            _errorMessage.value = error.localizedMessage ?: "No se pudo crear el proyecto."
+        } catch (error: SQLiteException) {
+            _errorMessage.value = error.localizedMessage ?: "No se pudo guardar el proyecto."
+        } catch (error: IllegalArgumentException) {
+            _errorMessage.value = error.localizedMessage ?: "Los datos del proyecto no son válidos."
+        }
+    }
 
     fun renameProject(project: ProjectEntity, name: String) =
         runDatabaseAction { repository.renameProject(project, name) }
@@ -365,6 +443,12 @@ class AppViewModel(
                 )
             )
         }
+
+    fun splitFragment(fragmentId: Long, firstText: String, secondText: String) =
+        runDatabaseAction { repository.splitFragment(fragmentId, firstText, secondText) }
+
+    fun mergeFragments(primaryId: Long, secondaryId: Long) =
+        runDatabaseAction { repository.mergeFragments(primaryId, secondaryId) }
 
     fun renameArea(area: AreaEntity, name: String) =
         runDatabaseAction { repository.renameArea(area, name) }
@@ -434,13 +518,9 @@ class AppViewModel(
                 )
                 return@launch
             }
-            val summary = repository.saveImportedPdf(projectId, fileName, result)
-            val message = when {
-                summary.duplicateFile -> "Este PDF ya se había importado en este proyecto."
-                summary.importedFragments == 0 -> "No se añadieron fragmentos nuevos: el contenido ya existía."
-                else -> "Se importaron ${summary.importedFragments} fragmentos. El texto se guardó sin reescritura."
-            }
-            _pdfImportState.value = PdfImportUiState(message = message)
+            val preview = repository.previewPdfImport(projectId, fileName, result)
+            pendingPdfImport = PendingPdfImport(projectId, fileName, result)
+            _pdfImportState.value = PdfImportUiState(preview = preview)
         } catch (error: IOException) {
             _pdfImportState.value = PdfImportUiState(
                 message = error.localizedMessage ?: "No se pudo leer el PDF seleccionado."
@@ -470,7 +550,14 @@ data class PdfImportUiState(
     val currentPage: Int = 0,
     val totalPages: Int = 0,
     val status: String = "",
-    val message: String? = null
+    val message: String? = null,
+    val preview: PdfImportPreview? = null
+)
+
+private data class PendingPdfImport(
+    val projectId: Long,
+    val fileName: String,
+    val result: PdfImportResult
 )
 
 data class ClassificationUiState(
