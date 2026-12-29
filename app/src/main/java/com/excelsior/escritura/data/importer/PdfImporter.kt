@@ -60,6 +60,7 @@ class PdfImporter(private val context: Context) {
             val fileHash = digest.digest().toHex()
             val pages = ArrayList<PdfPageText>()
 
+            try {
             PDDocument.load(tempFile).use { document ->
                 if (document.isEncrypted) {
                     throw IOException("El PDF está protegido con contraseña y no se puede leer.")
@@ -89,9 +90,40 @@ class PdfImporter(private val context: Context) {
                     }
                 }
             }
+            } catch (parseError: IOException) {
+                // Recover PDFs whose page-tree objects PDFBox cannot parse when the
+                // Android renderer can still open and rasterize all pages.
+                pages.clear()
+                try {
+                    extractWithOcr(tempFile, pages, onProgress)
+                } catch (renderError: Exception) {
+                    renderError.addSuppressed(parseError)
+                    throw IOException(
+                        "No se pudo leer la estructura ni abrir las pÃ¡ginas del PDF. " +
+                            "Prueba a abrirlo y guardarlo de nuevo como PDF.",
+                        renderError
+                    )
+                }
+            }
             PdfImportResult(fileHash, pages)
         } finally {
             tempFile.delete()
+        }
+    }
+
+    private suspend fun extractWithOcr(
+        file: File,
+        pages: MutableList<PdfPageText>,
+        onProgress: (page: Int, total: Int, usingOcr: Boolean) -> Unit
+    ) {
+        val fileDescriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        PdfRenderer(fileDescriptor).use { renderer ->
+            for (pageIndex in 0 until renderer.pageCount) {
+                val pageNumber = pageIndex + 1
+                onProgress(pageNumber, renderer.pageCount, true)
+                val text = recognizePage(renderer, pageIndex)
+                if (text.isNotBlank()) pages += PdfPageText(pageNumber, text)
+            }
         }
     }
 
