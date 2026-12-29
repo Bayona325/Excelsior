@@ -21,6 +21,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -570,6 +574,7 @@ private fun ProjectEditorScreen(
     var showNewArea by remember { mutableStateOf(false) }
     var showNewTopic by remember { mutableStateOf(false) }
     var showNewTag by remember { mutableStateOf(false) }
+    var showTagFolders by remember(project.id) { mutableStateOf(false) }
     var showTemplateEditor by remember { mutableStateOf(false) }
     var showRenameArea by remember { mutableStateOf(false) }
     var showDeleteArea by remember { mutableStateOf(false) }
@@ -725,8 +730,84 @@ private fun ProjectEditorScreen(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            if (selectedTab == 0) {
+            if (selectedTab == 0 && showTagFolders) {
                 Column(Modifier.weight(1f)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { showTagFolders = false }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver a organizar")
+                            }
+                            Column {
+                                Text("Carpetas de etiquetas", style = MaterialTheme.typography.titleLarge)
+                                Text("Abre una carpeta para ver sus fragmentos", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        androidx.compose.material3.OutlinedButton(onClick = { showNewTag = true }) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Nueva")
+                        }
+                    }
+                    if (tags.isEmpty()) {
+                        androidx.compose.material3.ElevatedCard(
+                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+                        ) {
+                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Todavía no hay etiquetas", style = MaterialTheme.typography.titleMedium)
+                                Text("Crea una carpeta para agrupar personajes, lugares, reglas o cualquier tema del mundo.")
+                                TextButton(onClick = { showNewTag = true }) { Text("Crear primera etiqueta") }
+                            }
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 148.dp),
+                            modifier = Modifier.weight(1f),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(tags, key = { it.id }) { tag ->
+                                val fragmentCount = fragmentTags.count { it.tagId == tag.id }
+                                Card(
+                                    onClick = {
+                                        selectedAreaId = null
+                                        selectedTopicId = null
+                                        selectedTagId = tag.id
+                                        showTagFolders = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(126.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                                    )
+                                ) {
+                                    Column(
+                                        Modifier.fillMaxSize().padding(14.dp),
+                                        verticalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Folder,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Column {
+                                            Text(tag.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                                            Text(
+                                                "$fragmentCount ${if (fragmentCount == 1) "fragmento" else "fragmentos"}",
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (selectedTab == 0) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -746,15 +827,25 @@ private fun ProjectEditorScreen(
                                 Icon(Icons.Default.Add, contentDescription = "Crear área")
                             }
                             TextButton(onClick = { showNewTopic = true }, enabled = currentArea != null) { Text("Tema +") }
-                            TextButton(onClick = { showNewTag = true }) { Text("Etiqueta +") }
                             TextButton(onClick = { showTemplateEditor = true }) { Text("Plantilla") }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).horizontalScroll(rememberScrollState())
+                    ) {
                         androidx.compose.material3.FilterChip(selected = organizeMode == "LIST", onClick = { organizeMode = "LIST" }, label = { Text("Lista") })
                         androidx.compose.material3.FilterChip(selected = organizeMode == "BOARD", onClick = { organizeMode = "BOARD" }, label = { Text("Tablero") })
                         androidx.compose.material3.FilterChip(selected = organizeMode == "TIMELINE", onClick = { organizeMode = "TIMELINE" }, label = { Text("Cronología") })
                         TextButton(onClick = { selectedTab = 2 }) { Text("Mapa") }
+                    }
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { showTagFolders = true },
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Folder, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Carpetas de etiquetas (${tags.size})")
                     }
                     OutlinedTextField(
                         value = organizationQuery,
@@ -829,20 +920,6 @@ private fun ProjectEditorScreen(
                             }
                         }
                     }
-                    if (tags.isNotEmpty()) {
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            tags.forEach { tag ->
-                                FilterChip(
-                                    selected = selectedTagId == tag.id,
-                                    onClick = { selectedTagId = if (selectedTagId == tag.id) null else tag.id },
-                                    label = { Text("#${tag.name}") }
-                                )
-                            }
-                        }
-                    }
                     Button(
                         onClick = { showClassificationConsent = true },
                         enabled = fragments.isNotEmpty() &&
@@ -859,8 +936,16 @@ private fun ProjectEditorScreen(
                         )
                     }
                     Spacer(Modifier.height(12.dp))
+                    if (selectedTagId != null) {
+                        TextButton(onClick = { showTagFolders = true }) {
+                            Icon(Icons.Default.Folder, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Carpeta: ${tags.firstOrNull { it.id == selectedTagId }?.name ?: "Etiqueta"}")
+                        }
+                    }
                     Text(
-                        currentArea?.name ?: "Sin clasificar",
+                        if (selectedTagId != null) tags.firstOrNull { it.id == selectedTagId }?.name ?: "Etiqueta"
+                        else currentArea?.name ?: "Sin clasificar",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -873,6 +958,9 @@ private fun ProjectEditorScreen(
                     } else if (organizeMode == "BOARD") {
                         FragmentBoard(
                             fragments = visibleFragments,
+                            modifier = Modifier.fillMaxWidth().heightIn(
+                                max = LocalConfiguration.current.screenHeightDp.dp * 0.62f
+                            ),
                             onEdit = { fragmentToEdit = it },
                             onMove = { fragment, status ->
                                 onSaveFragment(fragment.id, fragment.areaId, fragment.text, fragment.sourcePage,
@@ -881,11 +969,23 @@ private fun ProjectEditorScreen(
                             }
                         )
                     } else if (organizeMode == "TIMELINE") {
-                        FragmentTimeline(fragments = visibleFragments, onEdit = { fragmentToEdit = it })
+                        FragmentTimeline(
+                            fragments = visibleFragments,
+                            modifier = Modifier.fillMaxWidth().heightIn(
+                                max = LocalConfiguration.current.screenHeightDp.dp * 0.62f
+                            ),
+                            onEdit = { fragmentToEdit = it }
+                        )
                     } else if (isExpandedLayout) {
                         val detailFragment = visibleFragments.firstOrNull { it.id == selectedFragmentId }
                             ?: visibleFragments.firstOrNull()
-                        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(
+                                min = 320.dp,
+                                max = LocalConfiguration.current.screenHeightDp.dp * 0.62f
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
                             LazyColumn(
                                 modifier = Modifier.weight(0.42f).fillMaxHeight(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -931,7 +1031,9 @@ private fun ProjectEditorScreen(
                         }
                     } else {
                         LazyColumn(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth().heightIn(
+                                max = LocalConfiguration.current.screenHeightDp.dp * 0.62f
+                            ),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(visibleFragments, key = { it.id }) { fragment ->
@@ -1387,6 +1489,10 @@ private fun PdfImportPreviewDialog(
     var selected by remember(preview) {
         mutableStateOf(preview.candidates.filter { it.kind == PdfCandidateKind.NEW }.map { it.index }.toSet())
     }
+    val pagesWithText = preview.candidates.map { it.pageNumber }.toSet()
+    val pagesWithoutText = if (preview.totalPages > 0) {
+        (1..preview.totalPages).filterNot { it in pagesWithText }
+    } else emptyList()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Revisar importación") },
@@ -1397,6 +1503,19 @@ private fun PdfImportPreviewDialog(
                     Text("Este archivo ya se importó en este proyecto. No hay contenido para volver a aplicar.")
                 } else {
                     Text("${preview.candidates.size} fragmentos detectados. Revisa los repetidos y posibles contradicciones; solo se guardará lo seleccionado.")
+                    Text(
+                        "Detectado en ${pagesWithText.size} de ${preview.totalPages} p\u00e1ginas.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (pagesWithoutText.isNotEmpty()) {
+                        Text(
+                            "Sin texto legible en las p\u00e1ginas: " +
+                                pagesWithoutText.take(12).joinToString(", ") +
+                                if (pagesWithoutText.size > 12) " y ${pagesWithoutText.size - 12} m\u00e1s." else ".",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     LazyColumn(Modifier.weight(1f).heightIn(min = 180.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(preview.candidates, key = { it.index }) { candidate ->
                             val checked = candidate.index in selected
@@ -1496,9 +1615,13 @@ private fun HomeOverview(
 }
 
 @Composable
-private fun FragmentTimeline(fragments: List<FragmentEntity>, onEdit: (FragmentEntity) -> Unit) {
+private fun FragmentTimeline(
+    fragments: List<FragmentEntity>,
+    modifier: Modifier = Modifier,
+    onEdit: (FragmentEntity) -> Unit
+) {
     val formatter = remember { SimpleDateFormat("d MMM · HH:mm", Locale.getDefault()) }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(fragments.sortedByDescending { it.updatedAt }, key = { it.id }) { fragment ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Column(Modifier.width(94.dp).padding(top = 12.dp)) {
@@ -1521,12 +1644,13 @@ private fun FragmentTimeline(fragments: List<FragmentEntity>, onEdit: (FragmentE
 @Composable
 private fun FragmentBoard(
     fragments: List<FragmentEntity>,
+    modifier: Modifier = Modifier,
     onEdit: (FragmentEntity) -> Unit,
     onMove: (FragmentEntity, String) -> Unit
 ) {
     val statuses = listOf("IDEA", "BORRADOR", "REVISION", "TERMINADO")
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         statuses.forEachIndexed { statusIndex, status ->

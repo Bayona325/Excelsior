@@ -26,7 +26,11 @@ import java.util.Locale
 
 data class PdfPageText(val pageNumber: Int, val text: String)
 
-data class PdfImportResult(val fileHash: String, val pages: List<PdfPageText>)
+data class PdfImportResult(
+    val fileHash: String,
+    val pages: List<PdfPageText>,
+    val totalPages: Int = pages.size
+)
 
 class PdfImporter(private val context: Context) {
     private val recognizer by lazy {
@@ -59,6 +63,7 @@ class PdfImporter(private val context: Context) {
             }
             val fileHash = digest.digest().toHex()
             val pages = ArrayList<PdfPageText>()
+            var totalPages = 0
 
             try {
             PDDocument.load(tempFile).use { document ->
@@ -70,16 +75,22 @@ class PdfImporter(private val context: Context) {
                     ParcelFileDescriptor.MODE_READ_ONLY
                 )
                 PdfRenderer(fileDescriptor).use { renderer ->
-                    for (pageIndex in 0 until document.numberOfPages) {
+                    val pageCount = maxOf(document.numberOfPages, renderer.pageCount)
+                    totalPages = pageCount
+                    for (pageIndex in 0 until pageCount) {
                         val pageNumber = pageIndex + 1
-                        val stripper = PDFTextStripper().apply {
-                            startPage = pageNumber
-                            endPage = pageNumber
+                        val extractedText = if (pageIndex < document.numberOfPages) {
+                            val stripper = PDFTextStripper().apply {
+                                startPage = pageNumber
+                                endPage = pageNumber
+                            }
+                            stripper.getText(document).trim()
+                        } else {
+                            ""
                         }
-                        val extractedText = stripper.getText(document).trim()
                         val needsOcr = extractedText.length < MIN_TEXT_LENGTH
-                        onProgress(pageNumber, document.numberOfPages, needsOcr)
-                        val pageText = if (needsOcr) {
+                        onProgress(pageNumber, pageCount, needsOcr)
+                        val pageText = if (needsOcr && pageIndex < renderer.pageCount) {
                             recognizePage(renderer, pageIndex)
                         } else {
                             extractedText
@@ -95,7 +106,7 @@ class PdfImporter(private val context: Context) {
                 // Android renderer can still open and rasterize all pages.
                 pages.clear()
                 try {
-                    extractWithOcr(tempFile, pages, onProgress)
+                    totalPages = extractWithOcr(tempFile, pages, onProgress)
                 } catch (renderError: Exception) {
                     renderError.addSuppressed(parseError)
                     throw IOException(
@@ -105,7 +116,7 @@ class PdfImporter(private val context: Context) {
                     )
                 }
             }
-            PdfImportResult(fileHash, pages)
+            PdfImportResult(fileHash, pages, totalPages)
         } finally {
             tempFile.delete()
         }
@@ -115,7 +126,7 @@ class PdfImporter(private val context: Context) {
         file: File,
         pages: MutableList<PdfPageText>,
         onProgress: (page: Int, total: Int, usingOcr: Boolean) -> Unit
-    ) {
+    ): Int {
         val fileDescriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         PdfRenderer(fileDescriptor).use { renderer ->
             for (pageIndex in 0 until renderer.pageCount) {
@@ -124,6 +135,7 @@ class PdfImporter(private val context: Context) {
                 val text = recognizePage(renderer, pageIndex)
                 if (text.isNotBlank()) pages += PdfPageText(pageNumber, text)
             }
+            return renderer.pageCount
         }
     }
 

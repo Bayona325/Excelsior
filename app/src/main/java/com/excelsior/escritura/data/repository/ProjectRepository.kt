@@ -424,7 +424,7 @@ class ProjectRepository(private val database: AppDatabase) {
                 }
             }
         }
-        return PdfImportPreview(fileName, duplicateFile, candidates)
+        return PdfImportPreview(fileName, duplicateFile, candidates, result.totalPages)
     }
 
     suspend fun saveImportedPdf(
@@ -742,7 +742,8 @@ data class PdfImportCandidate(
 data class PdfImportPreview(
     val fileName: String,
     val duplicateFile: Boolean,
-    val candidates: List<PdfImportCandidate>
+    val candidates: List<PdfImportCandidate>,
+    val totalPages: Int = 0
 )
 
 data class ProjectExportData(
