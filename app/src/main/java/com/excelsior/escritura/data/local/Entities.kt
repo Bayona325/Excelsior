@@ -52,6 +52,7 @@ data class AreaEntity(
     ],
     indices = [
         Index("projectId"),
+        Index("storyId"),
         Index("areaId"),
         Index("mergedIntoFragmentId"),
         Index(value = ["projectId", "contentHash"], unique = true)
@@ -71,7 +72,8 @@ data class FragmentEntity(
     val priority: Int = 0,
     val isFavorite: Boolean = false,
     val customFields: String = "",
-    val mergedIntoFragmentId: Long? = null
+    val mergedIntoFragmentId: Long? = null,
+    val storyId: Long? = null
 )
 
 @Entity(
@@ -328,4 +330,132 @@ data class FragmentVersionEntity(
     val mergedFragmentIds: String = "",
     val spawnedFragmentIds: String = "",
     val savedAt: Long
+)
+
+@Entity(
+    tableName = "stories",
+    foreignKeys = [
+        ForeignKey(entity = ProjectEntity::class, parentColumns = ["id"], childColumns = ["projectId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = StoryEntity::class, parentColumns = ["id"], childColumns = ["basedOnStoryId"], onDelete = ForeignKey.SET_NULL)
+    ],
+    indices = [Index("projectId"), Index("basedOnStoryId")]
+)
+data class StoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val projectId: Long,
+    val name: String,
+    val kind: String = "CANON",
+    val basedOnStoryId: Long? = null,
+    val description: String = "",
+    val sortOrder: Int = 0,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
+@Entity(
+    tableName = "world_entries",
+    foreignKeys = [ForeignKey(entity = ProjectEntity::class, parentColumns = ["id"], childColumns = ["projectId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("projectId"), Index("type"), Index("name")]
+)
+data class WorldEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val projectId: Long,
+    val type: String,
+    val name: String,
+    val summary: String = "",
+    val details: String = "",
+    val imageUris: String = "",
+    val customData: String = "",
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
+@Entity(
+    tableName = "story_world_entries",
+    primaryKeys = ["storyId", "worldEntryId"],
+    foreignKeys = [
+        ForeignKey(entity = StoryEntity::class, parentColumns = ["id"], childColumns = ["storyId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = WorldEntryEntity::class, parentColumns = ["id"], childColumns = ["worldEntryId"], onDelete = ForeignKey.CASCADE)
+    ],
+    indices = [Index("worldEntryId")]
+)
+data class StoryWorldEntryEntity(val storyId: Long, val worldEntryId: Long)
+
+@Entity(
+    tableName = "world_overrides",
+    foreignKeys = [
+        ForeignKey(entity = StoryEntity::class, parentColumns = ["id"], childColumns = ["storyId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = WorldEntryEntity::class, parentColumns = ["id"], childColumns = ["worldEntryId"], onDelete = ForeignKey.CASCADE)
+    ],
+    indices = [Index("storyId"), Index("worldEntryId"), Index(value = ["storyId", "worldEntryId", "fieldKey"], unique = true)]
+)
+data class WorldOverrideEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val storyId: Long,
+    val worldEntryId: Long,
+    val fieldKey: String,
+    val value: String,
+    val updatedAt: Long
+)
+
+@Entity(
+    tableName = "arcs",
+    foreignKeys = [ForeignKey(entity = StoryEntity::class, parentColumns = ["id"], childColumns = ["storyId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("storyId")]
+)
+data class ArcEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val storyId: Long,
+    val title: String,
+    val summary: String = "",
+    val sortOrder: Int,
+    val updatedAt: Long
+)
+
+@Entity(
+    tableName = "chapters",
+    foreignKeys = [ForeignKey(entity = ArcEntity::class, parentColumns = ["id"], childColumns = ["arcId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("arcId")]
+)
+data class ChapterEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val arcId: Long,
+    val title: String,
+    val content: String = "",
+    val sortOrder: Int,
+    val dailyWordGoal: Int = 0,
+    val updatedAt: Long
+)
+
+@Entity(
+    tableName = "scenes",
+    foreignKeys = [ForeignKey(entity = ChapterEntity::class, parentColumns = ["id"], childColumns = ["chapterId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("chapterId")]
+)
+data class SceneEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val chapterId: Long,
+    val title: String,
+    val content: String = "",
+    val sortOrder: Int,
+    val updatedAt: Long
+)
+
+@Entity(
+    tableName = "world_relationships",
+    foreignKeys = [
+        ForeignKey(entity = ProjectEntity::class, parentColumns = ["id"], childColumns = ["projectId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = WorldEntryEntity::class, parentColumns = ["id"], childColumns = ["sourceEntryId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = WorldEntryEntity::class, parentColumns = ["id"], childColumns = ["targetEntryId"], onDelete = ForeignKey.CASCADE)
+    ],
+    indices = [Index("projectId"), Index("sourceEntryId"), Index("targetEntryId"), Index(value = ["projectId", "sourceEntryId", "targetEntryId", "label"], unique = true)]
+)
+data class WorldRelationshipEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val projectId: Long,
+    val sourceEntryId: Long,
+    val targetEntryId: Long,
+    val label: String,
+    val description: String = "",
+    val updatedAt: Long
 )

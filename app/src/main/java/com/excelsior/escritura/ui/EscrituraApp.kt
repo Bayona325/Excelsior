@@ -71,6 +71,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,9 +81,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import coil.compose.AsyncImage
+import android.content.Intent
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.excelsior.escritura.data.local.AreaEntity
 import com.excelsior.escritura.data.local.ConnectionEntity
@@ -97,6 +102,14 @@ import com.excelsior.escritura.data.repository.PdfImportPreview
 import com.excelsior.escritura.data.repository.PdfCandidateKind
 import com.excelsior.escritura.data.local.ProjectEntity
 import com.excelsior.escritura.data.local.RecommendationEntity
+import com.excelsior.escritura.data.local.StoryEntity
+import com.excelsior.escritura.data.local.WorldEntryEntity
+import com.excelsior.escritura.data.local.StoryWorldEntryEntity
+import com.excelsior.escritura.data.local.WorldOverrideEntity
+import com.excelsior.escritura.data.local.ArcEntity
+import com.excelsior.escritura.data.local.ChapterEntity
+import com.excelsior.escritura.data.local.SceneEntity
+import com.excelsior.escritura.data.local.WorldRelationshipEntity
 import com.excelsior.escritura.data.export.ExportFormat
 import com.excelsior.escritura.data.settings.ThemePreference
 import com.excelsior.escritura.domain.model.ClassificationProposal
@@ -105,10 +118,19 @@ import com.excelsior.escritura.domain.model.RecommendationStatus
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 @Composable
 fun EscrituraApp(viewModel: AppViewModel) {
     val projects by viewModel.projects.collectAsStateWithLifecycle()
+    val stories by viewModel.stories.collectAsStateWithLifecycle()
+    val worldEntries by viewModel.worldEntries.collectAsStateWithLifecycle()
+    val storyWorldEntries by viewModel.storyWorldEntries.collectAsStateWithLifecycle()
+    val worldOverrides by viewModel.worldOverrides.collectAsStateWithLifecycle()
+    val worldRelationships by viewModel.worldRelationships.collectAsStateWithLifecycle()
+    val arcs by viewModel.arcs.collectAsStateWithLifecycle()
+    val chapters by viewModel.chapters.collectAsStateWithLifecycle()
+    val scenes by viewModel.scenes.collectAsStateWithLifecycle()
     val areas by viewModel.areas.collectAsStateWithLifecycle()
     val fragments by viewModel.fragments.collectAsStateWithLifecycle()
     val recommendations by viewModel.recommendations.collectAsStateWithLifecycle()
@@ -128,9 +150,10 @@ fun EscrituraApp(viewModel: AppViewModel) {
     val fontScale by viewModel.fontScale.collectAsStateWithLifecycle()
     val projectTemplateFields by viewModel.projectTemplateFields.collectAsStateWithLifecycle()
     var activeProject by remember { mutableStateOf<ProjectEntity?>(null) }
+    var importTargetStoryId by remember { mutableStateOf<Long?>(null) }
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val projectId = activeProject?.id
-        if (uri != null && projectId != null) viewModel.importPdf(projectId, uri)
+        if (uri != null && projectId != null) viewModel.importPdf(projectId, importTargetStoryId, uri)
     }
     val pdfExportPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(ExportFormat.PDF.mimeType)
@@ -143,6 +166,12 @@ fun EscrituraApp(viewModel: AppViewModel) {
     ) { uri ->
         val projectId = activeProject?.id
         if (uri != null && projectId != null) viewModel.exportProject(projectId, uri, ExportFormat.DOCX)
+    }
+    val htmlExportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(ExportFormat.HTML.mimeType)
+    ) { uri ->
+        val projectId = activeProject?.id
+        if (uri != null && projectId != null) viewModel.exportProject(projectId, uri, ExportFormat.HTML)
     }
 
     if (errorMessage != null) {
@@ -158,7 +187,7 @@ fun EscrituraApp(viewModel: AppViewModel) {
     pdfImportState.message?.let { message ->
         AlertDialog(
             onDismissRequest = viewModel::clearPdfImportMessage,
-            title = { Text("Importación de PDF") },
+            title = { Text("Importación de documento") },
             text = { Text(message) },
             confirmButton = {
                 TextButton(onClick = viewModel::clearPdfImportMessage) { Text("Aceptar") }
@@ -168,6 +197,7 @@ fun EscrituraApp(viewModel: AppViewModel) {
     pdfImportState.preview?.let { preview ->
         PdfImportPreviewDialog(
             preview = preview,
+            areas = areas,
             onDismiss = viewModel::cancelPdfImportPreview,
             onApply = viewModel::applyPdfImportPreview
         )
@@ -193,6 +223,14 @@ fun EscrituraApp(viewModel: AppViewModel) {
     } else {
         ProjectEditorScreen(
             project = activeProject!!,
+            stories = stories,
+            worldEntries = worldEntries,
+            storyWorldEntries = storyWorldEntries,
+            worldOverrides = worldOverrides,
+            worldRelationships = worldRelationships,
+            arcs = arcs,
+            chapters = chapters,
+            scenes = scenes,
             areas = areas,
             fragments = fragments,
             importState = pdfImportState,
@@ -207,6 +245,16 @@ fun EscrituraApp(viewModel: AppViewModel) {
             fragmentTags = fragmentTags,
             fragmentVersions = fragmentVersions,
             templateFields = projectTemplateFields,
+            onSelectStory = viewModel::selectStory,
+            onCreateStory = viewModel::createStory,
+            onCreateWorldEntry = viewModel::createWorldEntry,
+            onSaveWorldEntry = viewModel::saveWorldEntry,
+            onSaveWorldOverride = viewModel::saveWorldOverride,
+            onCreateWorldRelationship = viewModel::createWorldRelationship,
+            onCreateArc = viewModel::createArc,
+            onCreateChapter = viewModel::createChapter,
+            onSaveChapter = viewModel::saveChapter,
+            onCreateScene = viewModel::createScene,
             backendUrl = backendUrl,
             onBack = {
                 activeProject = null
@@ -247,7 +295,17 @@ fun EscrituraApp(viewModel: AppViewModel) {
                     customFields
                 )
             },
-            onPickPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
+            onPickPdf = { storyId ->
+                importTargetStoryId = storyId
+                pdfPicker.launch(
+                    arrayOf(
+                        "application/pdf",
+                        "text/plain",
+                        "text/markdown",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    )
+                )
+            },
             onClassify = { viewModel.classify(activeProject!!, fragments, areas) },
             onUpdateClassification = viewModel::updateClassificationArea,
             onApplyClassification = {
@@ -258,6 +316,7 @@ fun EscrituraApp(viewModel: AppViewModel) {
             onAnalyzeRecommendations = {
                 viewModel.analyzeRecommendations(activeProject!!, fragments, areas)
             },
+            onAnalyzeRecommendationsLocally = { viewModel.analyzeRecommendationsLocally(activeProject!!.id) },
             onClearRecommendationAnalysisMessage = viewModel::clearRecommendationAnalysisMessage,
             onUpdateRecommendationStatus = viewModel::updateRecommendationsStatus,
             onCompleteRecommendation = viewModel::completeRecommendation,
@@ -270,6 +329,7 @@ fun EscrituraApp(viewModel: AppViewModel) {
                 when (format) {
                     ExportFormat.PDF -> pdfExportPicker.launch(filename)
                     ExportFormat.DOCX -> docxExportPicker.launch(filename)
+                    ExportFormat.HTML -> htmlExportPicker.launch(filename)
                 }
             },
             onDeleteFragment = viewModel::deleteFragment,
@@ -517,6 +577,14 @@ private fun ProjectDialog(
 @Composable
 private fun ProjectEditorScreen(
     project: ProjectEntity,
+    stories: List<StoryEntity>,
+    worldEntries: List<WorldEntryEntity>,
+    storyWorldEntries: List<StoryWorldEntryEntity>,
+    worldOverrides: List<WorldOverrideEntity>,
+    worldRelationships: List<WorldRelationshipEntity>,
+    arcs: List<ArcEntity>,
+    chapters: List<ChapterEntity>,
+    scenes: List<SceneEntity>,
     areas: List<AreaEntity>,
     fragments: List<FragmentEntity>,
     importState: PdfImportUiState,
@@ -531,6 +599,16 @@ private fun ProjectEditorScreen(
     fragmentTags: List<FragmentTagEntity>,
     fragmentVersions: List<FragmentVersionEntity>,
     templateFields: List<String>,
+    onSelectStory: (Long) -> Unit,
+    onCreateStory: (Long, String, Boolean, Long?) -> Unit,
+    onCreateWorldEntry: (Long, Long, String, String, String, String, String) -> Unit,
+    onSaveWorldEntry: (WorldEntryEntity, String, String, String, String) -> Unit,
+    onSaveWorldOverride: (Long, Long, String, String) -> Unit,
+    onCreateWorldRelationship: (Long, Long, Long, String, String) -> Unit,
+    onCreateArc: (Long, String) -> Unit,
+    onCreateChapter: (Long, String) -> Unit,
+    onSaveChapter: (ChapterEntity, String, String) -> Unit,
+    onCreateScene: (Long, String) -> Unit,
     backendUrl: String,
     onBack: () -> Unit,
     onRenameProject: (String) -> Unit,
@@ -549,13 +627,14 @@ private fun ProjectEditorScreen(
     onRenameArea: (AreaEntity, String) -> Unit,
     onDeleteArea: (AreaEntity) -> Unit,
     onSaveFragment: (Long, Long?, String, Int?, String?, String, String, Int, Boolean, String) -> Unit,
-    onPickPdf: () -> Unit,
+    onPickPdf: (Long?) -> Unit,
     onClassify: () -> Unit,
     onUpdateClassification: (String, Long?) -> Unit,
     onApplyClassification: () -> Unit,
     onDiscardClassification: () -> Unit,
     onClearClassificationMessage: () -> Unit,
     onAnalyzeRecommendations: () -> Unit,
+    onAnalyzeRecommendationsLocally: () -> Unit,
     onClearRecommendationAnalysisMessage: () -> Unit,
     onUpdateRecommendationStatus: (List<RecommendationEntity>, RecommendationStatus) -> Unit,
     onCompleteRecommendation: (RecommendationEntity, Long?, String) -> Unit,
@@ -587,6 +666,13 @@ private fun ProjectEditorScreen(
     var connectionToEdit by remember { mutableStateOf<ConnectionEntity?>(null) }
     var selectedTab by remember(project.id) { mutableStateOf(3) }
     var organizeMode by remember(project.id) { mutableStateOf("LIST") }
+    var workspaceStoryId by remember(project.id) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(stories, workspaceStoryId) {
+        if (workspaceStoryId == null || stories.none { it.id == workspaceStoryId }) {
+            workspaceStoryId = stories.firstOrNull()?.id
+        }
+        workspaceStoryId?.let(onSelectStory)
+    }
     var selectedTopicId by remember(project.id) { mutableStateOf<Long?>(null) }
     var selectedTagId by remember(project.id) { mutableStateOf<Long?>(null) }
     var selectedStatus by remember(project.id) { mutableStateOf("TODOS") }
@@ -673,8 +759,8 @@ private fun ProjectEditorScreen(
                     Text(project.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(ProjectType.fromStoredValue(project.type).label, style = MaterialTheme.typography.bodySmall)
                 }
-                IconButton(onClick = onPickPdf, enabled = !importState.isImporting) {
-                    Icon(Icons.Default.PictureAsPdf, contentDescription = "Importar PDF")
+                IconButton(onClick = { onPickPdf(workspaceStoryId) }, enabled = !importState.isImporting) {
+                    Icon(Icons.Default.PictureAsPdf, contentDescription = "Importar documento")
                 }
                 IconButton(onClick = { showExportDialog = true }) {
                     Icon(Icons.Default.FileDownload, contentDescription = "Exportar proyecto")
@@ -1106,6 +1192,7 @@ private fun ProjectEditorScreen(
                     analysisState = recommendationAnalysisState,
                     backendConfigured = backendUrl.isNotBlank(),
                     onAnalyze = { showRecommendationConsent = true },
+                    onAnalyzeLocal = onAnalyzeRecommendationsLocally,
                     onClearMessage = onClearRecommendationAnalysisMessage,
                     onUpdateStatus = onUpdateRecommendationStatus,
                     onComplete = onCompleteRecommendation
@@ -1127,7 +1214,34 @@ private fun ProjectEditorScreen(
                     fragmentAreas = fragmentAreas,
                     pendingRecommendations = recommendations.count { RecommendationStatus.fromStoredValue(it.status) == RecommendationStatus.PENDING },
                     onContinue = { selectedTab = 0 },
-                    onRecommendations = { selectedTab = 1 }
+                    onRecommendations = { selectedTab = 1 },
+                    onStoriesAndWorld = { selectedTab = 5 }
+                )
+            } else if (selectedTab == 5) {
+                StoryWorkspace(
+                    project = project,
+                    stories = stories,
+                    selectedStoryId = workspaceStoryId,
+                    worldEntries = worldEntries,
+                    storyWorldEntries = storyWorldEntries,
+                    worldOverrides = worldOverrides,
+                    worldRelationships = worldRelationships,
+                    arcs = arcs,
+                    chapters = chapters,
+                    scenes = scenes,
+                    onBack = { selectedTab = 3 },
+                    onSelectStory = { storyId -> workspaceStoryId = storyId; onSelectStory(storyId) },
+                    onCreateStory = onCreateStory,
+                    onCreateWorldEntry = onCreateWorldEntry,
+                    onSaveWorldEntry = onSaveWorldEntry,
+                    onSaveWorldOverride = onSaveWorldOverride,
+                    onCreateWorldRelationship = { sourceId, targetId, label, description ->
+                        onCreateWorldRelationship(project.id, sourceId, targetId, label, description)
+                    },
+                    onCreateArc = onCreateArc,
+                    onCreateChapter = onCreateChapter,
+                    onSaveChapter = onSaveChapter,
+                    onCreateScene = onCreateScene
                 )
             } else {
                 Column(Modifier.weight(1f).fillMaxWidth()) {
@@ -1483,12 +1597,17 @@ private fun FragmentMergeDialog(
 @Composable
 private fun PdfImportPreviewDialog(
     preview: PdfImportPreview,
+    areas: List<AreaEntity>,
     onDismiss: () -> Unit,
-    onApply: (Set<Int>) -> Unit
+    onApply: (Set<Int>, Map<Int, Long?>) -> Unit
 ) {
     var selected by remember(preview) {
         mutableStateOf(preview.candidates.filter { it.kind == PdfCandidateKind.NEW }.map { it.index }.toSet())
     }
+    var areaAssignments by remember(preview) {
+        mutableStateOf(preview.candidates.associate { it.index to it.suggestedAreaId })
+    }
+    var openAreaMenuFor by remember { mutableStateOf<Int?>(null) }
     val pagesWithText = preview.candidates.map { it.pageNumber }.toSet()
     val pagesWithoutText = if (preview.totalPages > 0) {
         (1..preview.totalPages).filterNot { it in pagesWithText }
@@ -1499,6 +1618,9 @@ private fun PdfImportPreviewDialog(
         text = {
             Column(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(preview.fileName, style = MaterialTheme.typography.titleSmall)
+                preview.targetStoryName?.let { target ->
+                    Text("Historia de destino: $target", style = MaterialTheme.typography.bodySmall)
+                }
                 if (preview.duplicateFile) {
                     Text("Este archivo ya se importó en este proyecto. No hay contenido para volver a aplicar.")
                 } else {
@@ -1535,6 +1657,26 @@ private fun PdfImportPreviewDialog(
                                         }
                                         Text("$kindLabel · página ${candidate.pageNumber}", style = MaterialTheme.typography.labelMedium)
                                         Text(candidate.text, maxLines = 5, style = MaterialTheme.typography.bodyMedium)
+                                        Box {
+                                            TextButton(onClick = { openAreaMenuFor = candidate.index }) {
+                                                Text("Área sugerida: ${areas.firstOrNull { it.id == areaAssignments[candidate.index] }?.name ?: "Sin clasificar"}")
+                                            }
+                                            DropdownMenu(
+                                                expanded = openAreaMenuFor == candidate.index,
+                                                onDismissRequest = { openAreaMenuFor = null }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Sin clasificar") },
+                                                    onClick = { areaAssignments = areaAssignments + (candidate.index to null); openAreaMenuFor = null }
+                                                )
+                                                areas.forEach { area ->
+                                                    DropdownMenuItem(
+                                                        text = { Text(area.name) },
+                                                        onClick = { areaAssignments = areaAssignments + (candidate.index to area.id); openAreaMenuFor = null }
+                                                    )
+                                                }
+                                            }
+                                        }
                                         candidate.matchedText?.let { match ->
                                             Text("Coincide con: ${match.replace(Regex("\\s+"), " ").take(180)}", style = MaterialTheme.typography.bodySmall)
                                         }
@@ -1548,11 +1690,527 @@ private fun PdfImportPreviewDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onApply(selected) },
+                onClick = { onApply(selected, areaAssignments) },
                 enabled = !preview.duplicateFile && selected.isNotEmpty()
             ) { Text("Aplicar selección") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(if (preview.duplicateFile) "Cerrar" else "Cancelar") } }
+    )
+}
+
+@Composable
+private fun StoryWorkspace(
+    project: ProjectEntity,
+    stories: List<StoryEntity>,
+    selectedStoryId: Long?,
+    worldEntries: List<WorldEntryEntity>,
+    storyWorldEntries: List<StoryWorldEntryEntity>,
+    worldOverrides: List<WorldOverrideEntity>,
+    worldRelationships: List<WorldRelationshipEntity>,
+    arcs: List<ArcEntity>,
+    chapters: List<ChapterEntity>,
+    scenes: List<SceneEntity>,
+    onBack: () -> Unit,
+    onSelectStory: (Long) -> Unit,
+    onCreateStory: (Long, String, Boolean, Long?) -> Unit,
+    onCreateWorldEntry: (Long, Long, String, String, String, String, String) -> Unit,
+    onSaveWorldEntry: (WorldEntryEntity, String, String, String, String) -> Unit,
+    onSaveWorldOverride: (Long, Long, String, String) -> Unit,
+    onCreateWorldRelationship: (Long, Long, String, String) -> Unit,
+    onCreateArc: (Long, String) -> Unit,
+    onCreateChapter: (Long, String) -> Unit,
+    onSaveChapter: (ChapterEntity, String, String) -> Unit,
+    onCreateScene: (Long, String) -> Unit
+) {
+    val story = stories.firstOrNull { it.id == selectedStoryId } ?: stories.firstOrNull()
+    val linkedEntryIds = story?.let { selected ->
+        storyWorldEntries.filter { link ->
+            link.storyId == selected.id || stories.firstOrNull { it.id == link.storyId }?.kind == "CANON"
+        }.map { it.worldEntryId }.toSet()
+    }.orEmpty()
+    val visibleEntries = worldEntries.filter { it.id in linkedEntryIds }
+    val visibleEntryIds = visibleEntries.map { it.id }.toSet()
+    val visibleRelationships = worldRelationships.filter {
+        it.sourceEntryId in visibleEntryIds && it.targetEntryId in visibleEntryIds
+    }
+    var typeFilter by remember(project.id) { mutableStateOf("TODOS") }
+    var showNewStory by remember { mutableStateOf(false) }
+    var showNewEntry by remember { mutableStateOf(false) }
+    var showNewRelationship by remember { mutableStateOf(false) }
+    var showNewArc by remember { mutableStateOf(false) }
+    var showNewChapter by remember { mutableStateOf(false) }
+    var pendingArcForChapter by remember { mutableStateOf<Long?>(null) }
+    var chapterToEdit by remember { mutableStateOf<ChapterEntity?>(null) }
+    var chapterToAddScene by remember { mutableStateOf<ChapterEntity?>(null) }
+    var entryToEdit by remember { mutableStateOf<WorldEntryEntity?>(null) }
+    var dialogImageUris by remember(project.id) { mutableStateOf(emptyList<String>()) }
+    val context = LocalContext.current
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { uri ->
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        dialogImageUris = (dialogImageUris + uris.map { it.toString() }).distinct()
+    }
+    val visibleTypeEntries = if (typeFilter == "TODOS") visibleEntries else visibleEntries.filter { it.type == typeFilter }
+
+    Scaffold(
+        floatingActionButton = {
+            FloatingActionButton(onClick = { if (story != null) { dialogImageUris = emptyList(); showNewEntry = true } }) {
+                Icon(Icons.Default.Add, contentDescription = "Crear ficha")
+            }
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver al universo")
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(project.name, style = MaterialTheme.typography.titleLarge)
+                    Text("Historias y worldbuilding", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (stories.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    stories.forEach { item ->
+                        FilterChip(
+                            selected = item.id == story?.id,
+                            onClick = { onSelectStory(item.id) },
+                            label = { Text("${if (item.kind == "AU") "AU" else "Canon"} · ${item.name}") }
+                        )
+                    }
+                    TextButton(onClick = { showNewStory = true }) { Text("+ Historia / AU") }
+                }
+            }
+            if (story == null) {
+                Text("Preparando el canon del universo…", modifier = Modifier.padding(16.dp))
+            } else {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(story.name, style = MaterialTheme.typography.headlineSmall)
+                            Text(if (story.kind == "AU") "Universo alternativo · mundo base compartido" else "Historia canon · mundo compartido", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        TextButton(onClick = { showNewArc = true }) { Text("+ Arco") }
+                    }
+
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Historias y AU", style = MaterialTheme.typography.titleMedium)
+                            Text("Las fichas del canon aparecen aquí como base. Los cambios hechos en un AU quedan guardados para ese AU.", style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                androidx.compose.material3.OutlinedButton(onClick = { showNewStory = true }) { Text("Nueva historia") }
+                                androidx.compose.material3.OutlinedButton(onClick = { showNewStory = true }) { Text("Nuevo AU") }
+                            }
+                        }
+                    }
+
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Worldbuilding", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { showNewEntry = true }) { Text("+ Ficha") }
+                    }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("TODOS", "PERSONAJE", "LUGAR", "ESPECIE", "GRUPO", "PODER", "REGLA", "OBJETO", "EVENTO", "GLOSARIO", "DOCUMENTO", "NOTA").forEach { type ->
+                            FilterChip(selected = typeFilter == type, onClick = { typeFilter = type }, label = { Text(type.lowercase().replaceFirstChar { it.uppercase() }) })
+                        }
+                    }
+                    if (visibleTypeEntries.isEmpty()) {
+                        Text("Todavía no hay fichas de este tipo para esta historia.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        visibleTypeEntries.forEach { entry ->
+                            val effectiveName = worldOverrides.firstOrNull { it.storyId == story.id && it.worldEntryId == entry.id && it.fieldKey == "name" }?.value ?: entry.name
+                            val effectiveSummary = worldOverrides.firstOrNull { it.storyId == story.id && it.worldEntryId == entry.id && it.fieldKey == "summary" }?.value ?: entry.summary
+                            Card(onClick = {
+                                entryToEdit = entry
+                                val imageOverride = worldOverrides.firstOrNull { it.storyId == story.id && it.worldEntryId == entry.id && it.fieldKey == "imageUris" }?.value
+                                dialogImageUris = (imageOverride ?: entry.imageUris).split('\n').filter { it.isNotBlank() }
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(entry.type.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                    Text(effectiveName, style = MaterialTheme.typography.titleMedium)
+                                    if (effectiveSummary.isNotBlank()) Text(effectiveSummary, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
+                                    if (story.kind == "AU" && worldOverrides.any { it.storyId == story.id && it.worldEntryId == entry.id }) {
+                                        Text("Con variaciones para este AU", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Relaciones y árbol familiar", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { showNewRelationship = true }, enabled = visibleEntries.size > 1) { Text("+ Relación") }
+                    }
+                    if (visibleRelationships.isEmpty()) {
+                        Text("Conecta fichas para ver parentescos, alianzas, rivalidades y otras relaciones.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        visibleRelationships.forEach { relation ->
+                            val source = visibleEntries.firstOrNull { it.id == relation.sourceEntryId }?.name ?: "Ficha"
+                            val target = visibleEntries.firstOrNull { it.id == relation.targetEntryId }?.name ?: "Ficha"
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text("$source → $target", style = MaterialTheme.typography.titleSmall)
+                                    Text(relation.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                    if (relation.description.isNotBlank()) Text(relation.description, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text("Mapa de relaciones", style = MaterialTheme.typography.titleMedium)
+                                WorldRelationshipMap(visibleEntries, visibleRelationships)
+                            }
+                        }
+                    }
+
+                    val datedEvents = visibleEntries.filter { it.type == "EVENTO" }.mapNotNull { entry ->
+                        val year = Regex("\\b(?:[12]\\d{3})\\b").find("${entry.name} ${entry.summary} ${entry.details}")?.value?.toIntOrNull()
+                        year?.let { it to entry }
+                    }.sortedBy { it.first }
+                    if (datedEvents.isNotEmpty()) {
+                        Text("Cronología de eventos", style = MaterialTheme.typography.titleLarge)
+                        datedEvents.forEach { (year, event) ->
+                            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(year.toString(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                Column {
+                                    Text(event.name, style = MaterialTheme.typography.titleSmall)
+                                    if (event.summary.isNotBlank()) Text(event.summary, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+
+                    Text("Arcos y capítulos", style = MaterialTheme.typography.titleLarge)
+                    if (arcs.isEmpty()) {
+                        Text("Crea un arco para empezar la estructura de esta historia.")
+                    }
+                    arcs.forEach { arc ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(arc.title, style = MaterialTheme.typography.titleMedium)
+                                val arcChapters = chapters.filter { it.arcId == arc.id }
+                                arcChapters.forEach { chapter ->
+                                    TextButton(onClick = { chapterToEdit = chapter }, modifier = Modifier.fillMaxWidth()) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(chapter.title, style = MaterialTheme.typography.bodyLarge)
+                                            Text("${chapter.content.trim().split(Regex("\\s+")).count { it.isNotBlank() }} palabras", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        Text("Editar")
+                                    }
+                                    val chapterScenes = scenes.filter { it.chapterId == chapter.id }
+                                    chapterScenes.forEach { scene ->
+                                        Text("• ${scene.title}", modifier = Modifier.padding(start = 14.dp), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    TextButton(onClick = { chapterToAddScene = chapter }) { Text("+ Escena") }
+                                }
+                                TextButton(onClick = { showNewArc = false; pendingArcForChapter = arc.id; showNewChapter = true }) { Text("+ Capítulo") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNewStory) {
+        StoryCreationDialog(
+            canonStories = stories.filter { it.kind == "CANON" },
+            onDismiss = { showNewStory = false },
+            onSave = { name, isAu, baseId ->
+                onCreateStory(project.id, name, isAu, baseId)
+                showNewStory = false
+            }
+        )
+    }
+    if (showNewEntry && story != null) {
+        WorldEntryDialog(
+            initialImageUris = dialogImageUris,
+            onPickImages = { imagePicker.launch(arrayOf("image/*")) },
+            onImagesChanged = { dialogImageUris = it },
+            onDismiss = { showNewEntry = false },
+            onSave = { type, name, summary, details, images ->
+                onCreateWorldEntry(project.id, story.id, type, name, summary, details, images.joinToString("\n"))
+                showNewEntry = false
+            }
+        )
+    }
+    if (entryToEdit != null && story != null) {
+        val entry = entryToEdit!!
+        val currentName = worldOverrides.firstOrNull { it.storyId == story.id && it.worldEntryId == entry.id && it.fieldKey == "name" }?.value ?: entry.name
+        val currentSummary = worldOverrides.firstOrNull { it.storyId == story.id && it.worldEntryId == entry.id && it.fieldKey == "summary" }?.value ?: entry.summary
+        val currentDetails = worldOverrides.firstOrNull { it.storyId == story.id && it.worldEntryId == entry.id && it.fieldKey == "details" }?.value ?: entry.details
+        WorldEntryDialog(
+            initialType = entry.type,
+            initialName = currentName,
+            initialSummary = currentSummary,
+            initialDetails = currentDetails,
+            initialImageUris = dialogImageUris,
+            onPickImages = { imagePicker.launch(arrayOf("image/*")) },
+            onImagesChanged = { dialogImageUris = it },
+            title = if (story.kind == "AU") "Variación de ficha · ${story.name}" else "Editar ficha",
+            onDismiss = { entryToEdit = null },
+            onSave = { _, name, summary, details, images ->
+                if (story.kind == "AU") {
+                    onSaveWorldOverride(story.id, entry.id, "name", name)
+                    onSaveWorldOverride(story.id, entry.id, "summary", summary)
+                    onSaveWorldOverride(story.id, entry.id, "details", details)
+                    onSaveWorldOverride(story.id, entry.id, "imageUris", images.joinToString("\n"))
+                } else {
+                    onSaveWorldEntry(entry, name, summary, details, images.joinToString("\n"))
+                }
+                entryToEdit = null
+            }
+        )
+    }
+    if (showNewRelationship) {
+        WorldRelationshipDialog(
+            entries = visibleEntries,
+            onDismiss = { showNewRelationship = false },
+            onSave = { sourceId, targetId, label, description ->
+                onCreateWorldRelationship(sourceId, targetId, label, description)
+                showNewRelationship = false
+            }
+        )
+    }
+    if (showNewArc && story != null) {
+        TextEntryDialog("Nuevo arco", "", { showNewArc = false }, { onCreateArc(story.id, it); showNewArc = false })
+    }
+    if (showNewChapter) {
+        TextEntryDialog("Nuevo capítulo", "", { showNewChapter = false }, { title -> pendingArcForChapter?.let { onCreateChapter(it, title) }; showNewChapter = false })
+    }
+    if (chapterToAddScene != null) {
+        TextEntryDialog("Nueva escena", "", { chapterToAddScene = null }, { title -> chapterToAddScene?.let { onCreateScene(it.id, title) }; chapterToAddScene = null })
+    }
+    chapterToEdit?.let { chapter ->
+        ChapterEditorDialog(
+            chapter,
+            onDismiss = { chapterToEdit = null },
+            onAutoSave = { title, content -> onSaveChapter(chapter, title, content) },
+            onSave = { title, content ->
+                onSaveChapter(chapter, title, content)
+                chapterToEdit = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun WorldRelationshipMap(
+    entries: List<WorldEntryEntity>,
+    relationships: List<WorldRelationshipEntity>
+) {
+    val visibleEntries = entries.take(12)
+    val primary = MaterialTheme.colorScheme.primary
+    val surface = MaterialTheme.colorScheme.surface
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val textSize = with(androidx.compose.ui.platform.LocalDensity.current) { 11.sp.toPx() }
+    Canvas(Modifier.fillMaxWidth().height(270.dp)) {
+        if (visibleEntries.isEmpty()) return@Canvas
+        val radius = 26.dp.toPx()
+        val centerX = size.width / 2f
+        val centerY = size.height / 2f
+        val ring = minOf(size.width, size.height) * 0.34f
+        val positions = visibleEntries.mapIndexed { index, _ ->
+            val angle = (2.0 * Math.PI * index / visibleEntries.size) - Math.PI / 2.0
+            androidx.compose.ui.geometry.Offset(
+                centerX + kotlin.math.cos(angle).toFloat() * ring,
+                centerY + kotlin.math.sin(angle).toFloat() * ring
+            )
+        }
+        val positionById = visibleEntries.mapIndexed { index, entry -> entry.id to positions[index] }.toMap()
+        relationships.forEach { relation ->
+            val start = positionById[relation.sourceEntryId]
+            val end = positionById[relation.targetEntryId]
+            if (start != null && end != null) drawLine(primary.copy(alpha = 0.55f), start, end, strokeWidth = 2.dp.toPx())
+        }
+        val labelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = textColor.toArgb()
+            this.textSize = textSize
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+        visibleEntries.forEachIndexed { index, entry ->
+            val center = positions[index]
+            drawCircle(primary, radius, center)
+            drawCircle(surface, radius * 0.78f, center)
+            val name = entry.name.take(12)
+            drawContext.canvas.nativeCanvas.drawText(name, center.x, center.y + textSize * 0.35f, labelPaint)
+        }
+    }
+}
+
+@Composable
+private fun WorldRelationshipDialog(
+    entries: List<WorldEntryEntity>,
+    onDismiss: () -> Unit,
+    onSave: (Long, Long, String, String) -> Unit
+) {
+    var sourceId by remember(entries) { mutableStateOf(entries.firstOrNull()?.id) }
+    var targetId by remember(entries) { mutableStateOf(entries.getOrNull(1)?.id) }
+    var label by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var openSource by remember { mutableStateOf(false) }
+    var openTarget by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nueva relación") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box {
+                    androidx.compose.material3.OutlinedButton(onClick = { openSource = true }) {
+                        Text("Desde: ${entries.firstOrNull { it.id == sourceId }?.name ?: "Elige una ficha"}")
+                    }
+                    DropdownMenu(openSource, { openSource = false }) {
+                        entries.forEach { entry -> DropdownMenuItem(text = { Text(entry.name) }, onClick = { sourceId = entry.id; openSource = false }) }
+                    }
+                }
+                Box {
+                    androidx.compose.material3.OutlinedButton(onClick = { openTarget = true }) {
+                        Text("Hacia: ${entries.firstOrNull { it.id == targetId }?.name ?: "Elige una ficha"}")
+                    }
+                    DropdownMenu(openTarget, { openTarget = false }) {
+                        entries.filter { it.id != sourceId }.forEach { entry -> DropdownMenuItem(text = { Text(entry.name) }, onClick = { targetId = entry.id; openTarget = false }) }
+                    }
+                }
+                OutlinedTextField(label, { label = it }, label = { Text("Tipo: familia, amistad, rivalidad…") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(description, { description = it }, label = { Text("Detalles") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { sourceId?.let { source -> targetId?.let { target -> onSave(source, target, label, description) } } }, enabled = sourceId != null && targetId != null && sourceId != targetId && label.isNotBlank()) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun StoryCreationDialog(
+    canonStories: List<StoryEntity>,
+    onDismiss: () -> Unit,
+    onSave: (String, Boolean, Long?) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var isAu by remember { mutableStateOf(false) }
+    var baseStoryId by remember(canonStories) { mutableStateOf(canonStories.firstOrNull()?.id) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isAu) "Nuevo AU" else "Nueva historia") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Nombre") }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !isAu, onClick = { isAu = false }, label = { Text("Historia") })
+                    FilterChip(selected = isAu, onClick = { isAu = true }, label = { Text("AU") })
+                }
+                if (isAu && canonStories.size > 1) {
+                    canonStories.forEach { base ->
+                        FilterChip(selected = baseStoryId == base.id, onClick = { baseStoryId = base.id }, label = { Text("Base: ${base.name}") })
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(name.trim(), isAu, baseStoryId) }, enabled = name.isNotBlank()) { Text("Crear") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun WorldEntryDialog(
+    title: String = "Nueva ficha",
+    initialType: String = "PERSONAJE",
+    initialName: String = "",
+    initialSummary: String = "",
+    initialDetails: String = "",
+    initialImageUris: List<String> = emptyList(),
+    onPickImages: () -> Unit,
+    onImagesChanged: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String, List<String>) -> Unit
+) {
+    val types = listOf("PERSONAJE", "LUGAR", "ESPECIE", "GRUPO", "PODER", "REGLA", "OBJETO", "EVENTO", "GLOSARIO", "DOCUMENTO", "NOTA")
+    var type by remember(initialType) { mutableStateOf(initialType) }
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var summary by remember(initialSummary) { mutableStateOf(initialSummary) }
+    var details by remember(initialDetails) { mutableStateOf(initialDetails) }
+    var images by remember(initialImageUris) { mutableStateOf(initialImageUris) }
+    var expanded by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box {
+                    androidx.compose.material3.OutlinedButton(onClick = { expanded = true }) { Text(type.lowercase().replaceFirstChar { it.uppercase() }) }
+                    DropdownMenu(expanded, { expanded = false }) {
+                        types.forEach { candidate -> DropdownMenuItem(text = { Text(candidate.lowercase().replaceFirstChar { it.uppercase() }) }, onClick = { type = candidate; expanded = false }) }
+                    }
+                }
+                OutlinedTextField(name, { name = it }, label = { Text("Nombre") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(summary, { summary = it }, label = { Text("Resumen") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                OutlinedTextField(details, { details = it }, label = { Text("Detalles y campos") }, modifier = Modifier.fillMaxWidth(), minLines = 5)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Galería", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onPickImages) { Text("Añadir fotos") }
+                }
+                if (images.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        images.forEach { imageUri ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                AsyncImage(
+                                    model = imageUri,
+                                    contentDescription = "Imagen de la ficha",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.width(112.dp).height(112.dp)
+                                )
+                                TextButton(onClick = {
+                                    images = images - imageUri
+                                    onImagesChanged(images)
+                                }) { Text("Quitar") }
+                            }
+                        }
+                    }
+                } else {
+                    Text("Añade una foto o varias imágenes a la ficha.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(type, name, summary, details, images) }, enabled = name.isNotBlank()) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun ChapterEditorDialog(
+    chapter: ChapterEntity,
+    onDismiss: () -> Unit,
+    onAutoSave: (String, String) -> Unit,
+    onSave: (String, String) -> Unit
+) {
+    var title by remember(chapter.id) { mutableStateOf(chapter.title) }
+    var content by remember(chapter.id) { mutableStateOf(chapter.content) }
+    var lastSavedTitle by remember(chapter.id) { mutableStateOf(chapter.title) }
+    var lastSavedContent by remember(chapter.id) { mutableStateOf(chapter.content) }
+    LaunchedEffect(title, content) {
+        if (title != lastSavedTitle || content != lastSavedContent) {
+            delay(900)
+            onAutoSave(title, content)
+            lastSavedTitle = title
+            lastSavedContent = content
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Editor de capítulo") },
+        text = {
+            Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(title, { title = it }, label = { Text("Título") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Text("${content.trim().split(Regex("\\s+")).count { it.isNotBlank() }} palabras", style = MaterialTheme.typography.labelMedium)
+                OutlinedTextField(content, { content = it }, label = { Text("Escribe el capítulo") }, modifier = Modifier.fillMaxWidth().heightIn(min = 300.dp), minLines = 12)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(title, content) }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } }
     )
 }
 
@@ -1564,7 +2222,8 @@ private fun HomeOverview(
     fragmentAreas: List<FragmentAreaEntity>,
     pendingRecommendations: Int,
     onContinue: () -> Unit,
-    onRecommendations: () -> Unit
+    onRecommendations: () -> Unit,
+    onStoriesAndWorld: () -> Unit
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
         item {
@@ -1578,6 +2237,16 @@ private fun HomeOverview(
                     Spacer(Modifier.height(6.dp))
                     Text(fragments.maxByOrNull { it.updatedAt }?.title?.ifBlank { "Tu último fragmento" } ?: "Empieza a escribir", style = MaterialTheme.typography.titleLarge)
                     Text("${fragments.size} fragmentos · toca para organizar", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        item {
+            Card(onClick = onStoriesAndWorld, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp)) {
+                    Text("HISTORIAS Y WORLDBUILDING", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Universo, AU, fichas y capítulos", style = MaterialTheme.typography.titleMedium)
+                    Text("Construye el canon compartido y escribe cada historia por separado.", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -2418,6 +3087,7 @@ private fun RecommendationsContent(
                                         analysisState: RecommendationAnalysisUiState,
                                         backendConfigured: Boolean,
                                         onAnalyze: () -> Unit,
+                                        onAnalyzeLocal: () -> Unit,
                                         onClearMessage: () -> Unit,
                                         onUpdateStatus: (List<RecommendationEntity>, RecommendationStatus) -> Unit,
                                         onComplete: (RecommendationEntity, Long?, String) -> Unit
@@ -2432,12 +3102,15 @@ private fun RecommendationsContent(
 
                                         Column(modifier.padding(top = 12.dp)) {
                                             Button(
+                                                onClick = onAnalyzeLocal,
+                                                enabled = !analysisState.isRunning,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) { Text("Analizar sin IA · en el dispositivo") }
+                                            androidx.compose.material3.OutlinedButton(
                                                 onClick = onAnalyze,
                                                 enabled = backendConfigured && !analysisState.isRunning,
                                                 modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Text("Analizar vacíos con IA")
-                                            }
+                                            ) { Text("Análisis opcional con IA") }
                                             if (!backendConfigured) {
                                                 Text(
                                                     "Configura una URL HTTPS del backend en Ajustes para analizar el proyecto.",
@@ -2694,6 +3367,7 @@ private fun ExportDialog(
             Row {
                 TextButton(onClick = { onExport(ExportFormat.PDF) }) { Text("PDF") }
                 TextButton(onClick = { onExport(ExportFormat.DOCX) }) { Text("DOCX") }
+                TextButton(onClick = { onExport(ExportFormat.HTML) }) { Text("HTML para AO3") }
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }

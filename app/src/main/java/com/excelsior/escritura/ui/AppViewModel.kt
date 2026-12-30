@@ -16,6 +16,14 @@ import com.excelsior.escritura.data.local.ProjectEntity
 import com.excelsior.escritura.data.local.RecommendationEntity
 import com.excelsior.escritura.data.local.TagEntity
 import com.excelsior.escritura.data.local.TopicEntity
+import com.excelsior.escritura.data.local.StoryEntity
+import com.excelsior.escritura.data.local.WorldEntryEntity
+import com.excelsior.escritura.data.local.StoryWorldEntryEntity
+import com.excelsior.escritura.data.local.WorldOverrideEntity
+import com.excelsior.escritura.data.local.ArcEntity
+import com.excelsior.escritura.data.local.ChapterEntity
+import com.excelsior.escritura.data.local.SceneEntity
+import com.excelsior.escritura.data.local.WorldRelationshipEntity
 import com.excelsior.escritura.data.importer.PdfImporter
 import com.excelsior.escritura.data.importer.PdfImportResult
 import com.excelsior.escritura.data.export.ExportFormat
@@ -76,6 +84,7 @@ class AppViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val selectedProjectId = MutableStateFlow<Long?>(null)
+    private val selectedStoryId = MutableStateFlow<Long?>(null)
     private val selectedHistoryFragmentId = MutableStateFlow<Long?>(null)
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -83,6 +92,46 @@ class AppViewModel(
         .flatMapLatest { projectId ->
             if (projectId == null) flowOf(emptyList()) else repository.observeAreas(projectId)
         }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val stories: StateFlow<List<StoryEntity>> = selectedProjectId
+        .flatMapLatest { projectId -> if (projectId == null) flowOf(emptyList()) else repository.observeStories(projectId) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val worldEntries: StateFlow<List<WorldEntryEntity>> = selectedProjectId
+        .flatMapLatest { projectId -> if (projectId == null) flowOf(emptyList()) else repository.observeWorldEntries(projectId) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val storyWorldEntries: StateFlow<List<StoryWorldEntryEntity>> = selectedProjectId
+        .flatMapLatest { projectId -> if (projectId == null) flowOf(emptyList()) else repository.observeStoryWorldEntries(projectId) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val worldOverrides: StateFlow<List<WorldOverrideEntity>> = selectedProjectId
+        .flatMapLatest { projectId -> if (projectId == null) flowOf(emptyList()) else repository.observeWorldOverrides(projectId) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val worldRelationships: StateFlow<List<WorldRelationshipEntity>> = selectedProjectId
+        .flatMapLatest { projectId -> if (projectId == null) flowOf(emptyList()) else repository.observeWorldRelationships(projectId) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val arcs: StateFlow<List<ArcEntity>> = selectedStoryId
+        .flatMapLatest { storyId -> if (storyId == null) flowOf(emptyList()) else repository.observeArcs(storyId) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val chapters: StateFlow<List<ChapterEntity>> = selectedStoryId
+        .flatMapLatest { storyId -> if (storyId == null) flowOf(emptyList()) else repository.observeChapters(storyId) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val scenes: StateFlow<List<SceneEntity>> = selectedStoryId
+        .flatMapLatest { storyId -> if (storyId == null) flowOf(emptyList()) else repository.observeScenes(storyId) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -152,13 +201,32 @@ class AppViewModel(
         selectedProjectId.value = project.id
         selectedProjectType.value = ProjectType.fromStoredValue(project.type)
         runDatabaseAction { repository.ensureStandardAreas(project.id) }
+        runDatabaseAction { repository.ensureStories(project.id) }
     }
 
     fun closeProject() {
         selectedProjectId.value = null
         selectedProjectType.value = null
+        selectedStoryId.value = null
         selectedHistoryFragmentId.value = null
     }
+
+    fun selectStory(storyId: Long) { selectedStoryId.value = storyId }
+    fun createStory(projectId: Long, name: String, isAu: Boolean, baseStoryId: Long?) =
+        runDatabaseAction { repository.createStory(projectId, name, isAu, baseStoryId) }
+    fun createWorldEntry(projectId: Long, storyId: Long, type: String, name: String, summary: String, details: String, imageUris: String) =
+        runDatabaseAction { repository.createWorldEntry(projectId, storyId, type, name, summary, details, imageUris) }
+    fun saveWorldOverride(storyId: Long, entryId: Long, fieldKey: String, value: String) =
+        runDatabaseAction { repository.saveWorldOverride(storyId, entryId, fieldKey, value) }
+    fun saveWorldEntry(entry: WorldEntryEntity, name: String, summary: String, details: String, imageUris: String) =
+        runDatabaseAction { repository.saveWorldEntry(entry, name, summary, details, imageUris) }
+    fun createWorldRelationship(projectId: Long, sourceEntryId: Long, targetEntryId: Long, label: String, description: String) =
+        runDatabaseAction { repository.createWorldRelationship(projectId, sourceEntryId, targetEntryId, label, description) }
+    fun createArc(storyId: Long, title: String) = runDatabaseAction { repository.createArc(storyId, title) }
+    fun createChapter(arcId: Long, title: String) = runDatabaseAction { repository.createChapter(arcId, title) }
+    fun saveChapter(chapter: ChapterEntity, title: String, content: String) =
+        runDatabaseAction { repository.saveChapter(chapter, title, content) }
+    fun createScene(chapterId: Long, title: String) = runDatabaseAction { repository.createScene(chapterId, title) }
 
     fun openFragmentHistory(fragmentId: Long) {
         selectedHistoryFragmentId.value = fragmentId
@@ -180,14 +248,16 @@ class AppViewModel(
         _pdfImportState.value = PdfImportUiState()
     }
 
-    fun applyPdfImportPreview(selectedIndexes: Set<Int>) = viewModelScope.launch {
+    fun applyPdfImportPreview(selectedIndexes: Set<Int>, areaAssignments: Map<Int, Long?>) = viewModelScope.launch {
         val pending = pendingPdfImport ?: return@launch
         try {
             val summary = repository.saveImportedPdf(
                 pending.projectId,
                 pending.fileName,
                 pending.result,
-                selectedIndexes
+                selectedIndexes,
+                areaAssignments,
+                pending.storyId
             )
             val message = when {
                 summary.duplicateFile -> "Este PDF ya se había importado en este proyecto."
@@ -303,6 +373,18 @@ class AppViewModel(
     fun clearRecommendationAnalysisMessage() {
         _recommendationAnalysisState.value =
             _recommendationAnalysisState.value.copy(message = null)
+    }
+
+    fun analyzeRecommendationsLocally(projectId: Long) = viewModelScope.launch {
+        _recommendationAnalysisState.value = RecommendationAnalysisUiState(isRunning = true, completedBatches = 0, totalBatches = 1)
+        try {
+            val added = repository.analyzeLocalRecommendations(projectId)
+            _recommendationAnalysisState.value = RecommendationAnalysisUiState(
+                message = if (added == 0) "El análisis local no encontró pendientes nuevos." else "Análisis local: $added recomendaciones nuevas."
+            )
+        } catch (error: SQLiteException) {
+            _recommendationAnalysisState.value = RecommendationAnalysisUiState(message = error.localizedMessage ?: "No se pudo analizar el proyecto localmente.")
+        }
     }
 
     fun analyzeRecommendations(
@@ -507,7 +589,7 @@ class AppViewModel(
     fun updateConnectionLabel(connection: ConnectionEntity, label: String) =
         runDatabaseAction { repository.updateConnectionLabel(connection, label) }
 
-    fun importPdf(projectId: Long, uri: Uri) = viewModelScope.launch {
+    fun importPdf(projectId: Long, storyId: Long?, uri: Uri) = viewModelScope.launch {
         _pdfImportState.value = PdfImportUiState(isImporting = true, status = "Abriendo documento…")
         try {
             val fileName = pdfImporter.displayName(uri)
@@ -525,8 +607,8 @@ class AppViewModel(
                 )
                 return@launch
             }
-            val preview = repository.previewPdfImport(projectId, fileName, result)
-            pendingPdfImport = PendingPdfImport(projectId, fileName, result)
+            val preview = repository.previewPdfImport(projectId, fileName, result, storyId)
+            pendingPdfImport = PendingPdfImport(projectId, storyId, fileName, result)
             _pdfImportState.value = PdfImportUiState(preview = preview)
         } catch (error: IOException) {
             _pdfImportState.value = PdfImportUiState(
@@ -563,6 +645,7 @@ data class PdfImportUiState(
 
 private data class PendingPdfImport(
     val projectId: Long,
+    val storyId: Long?,
     val fileName: String,
     val result: PdfImportResult
 )

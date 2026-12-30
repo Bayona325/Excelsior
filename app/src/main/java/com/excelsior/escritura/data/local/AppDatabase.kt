@@ -6,6 +6,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
     entities = [
@@ -20,9 +21,17 @@ import androidx.room.RoomDatabase
         FragmentTopicEntity::class,
         TagEntity::class,
         FragmentTagEntity::class,
-        FragmentVersionEntity::class
+        FragmentVersionEntity::class,
+        StoryEntity::class,
+        WorldEntryEntity::class,
+        StoryWorldEntryEntity::class,
+        WorldOverrideEntity::class,
+        ArcEntity::class,
+        ChapterEntity::class,
+        SceneEntity::class,
+        WorldRelationshipEntity::class
     ],
-    version = 10,
+    version = 13,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -223,6 +232,47 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("CREATE TABLE IF NOT EXISTS stories (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, projectId INTEGER NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, basedOnStoryId INTEGER, description TEXT NOT NULL, sortOrder INTEGER NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, FOREIGN KEY(projectId) REFERENCES projects(id) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(basedOnStoryId) REFERENCES stories(id) ON UPDATE NO ACTION ON DELETE SET NULL)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_stories_projectId ON stories(projectId)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_stories_basedOnStoryId ON stories(basedOnStoryId)")
+                database.execSQL("CREATE TABLE IF NOT EXISTS world_entries (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, projectId INTEGER NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL, summary TEXT NOT NULL, details TEXT NOT NULL, imageUris TEXT NOT NULL, customData TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, FOREIGN KEY(projectId) REFERENCES projects(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_world_entries_projectId ON world_entries(projectId)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_world_entries_type ON world_entries(type)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_world_entries_name ON world_entries(name)")
+                database.execSQL("CREATE TABLE IF NOT EXISTS story_world_entries (storyId INTEGER NOT NULL, worldEntryId INTEGER NOT NULL, PRIMARY KEY(storyId, worldEntryId), FOREIGN KEY(storyId) REFERENCES stories(id) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(worldEntryId) REFERENCES world_entries(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_story_world_entries_worldEntryId ON story_world_entries(worldEntryId)")
+                database.execSQL("CREATE TABLE IF NOT EXISTS world_overrides (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, storyId INTEGER NOT NULL, worldEntryId INTEGER NOT NULL, fieldKey TEXT NOT NULL, value TEXT NOT NULL, updatedAt INTEGER NOT NULL, FOREIGN KEY(storyId) REFERENCES stories(id) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(worldEntryId) REFERENCES world_entries(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_world_overrides_storyId ON world_overrides(storyId)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_world_overrides_worldEntryId ON world_overrides(worldEntryId)")
+                database.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_world_overrides_storyId_worldEntryId_fieldKey ON world_overrides(storyId, worldEntryId, fieldKey)")
+                database.execSQL("CREATE TABLE IF NOT EXISTS arcs (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, storyId INTEGER NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, sortOrder INTEGER NOT NULL, updatedAt INTEGER NOT NULL, FOREIGN KEY(storyId) REFERENCES stories(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_arcs_storyId ON arcs(storyId)")
+                database.execSQL("CREATE TABLE IF NOT EXISTS chapters (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, arcId INTEGER NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, sortOrder INTEGER NOT NULL, dailyWordGoal INTEGER NOT NULL, updatedAt INTEGER NOT NULL, FOREIGN KEY(arcId) REFERENCES arcs(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_chapters_arcId ON chapters(arcId)")
+                database.execSQL("CREATE TABLE IF NOT EXISTS scenes (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, chapterId INTEGER NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, sortOrder INTEGER NOT NULL, updatedAt INTEGER NOT NULL, FOREIGN KEY(chapterId) REFERENCES chapters(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_scenes_chapterId ON scenes(chapterId)")
+            }
+        }
+
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE fragments ADD COLUMN storyId INTEGER")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_fragments_storyId ON fragments(storyId)")
+            }
+        }
+
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("CREATE TABLE IF NOT EXISTS world_relationships (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, projectId INTEGER NOT NULL, sourceEntryId INTEGER NOT NULL, targetEntryId INTEGER NOT NULL, label TEXT NOT NULL, description TEXT NOT NULL, updatedAt INTEGER NOT NULL, FOREIGN KEY(projectId) REFERENCES projects(id) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(sourceEntryId) REFERENCES world_entries(id) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(targetEntryId) REFERENCES world_entries(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_world_relationships_projectId ON world_relationships(projectId)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_world_relationships_sourceEntryId ON world_relationships(sourceEntryId)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_world_relationships_targetEntryId ON world_relationships(targetEntryId)")
+                database.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_world_relationships_projectId_sourceEntryId_targetEntryId_label ON world_relationships(projectId, sourceEntryId, targetEntryId, label)")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -232,9 +282,17 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "excelsior.db"
+                ).openHelperFactory(
+                    SupportOpenHelperFactory(
+                        DatabaseEncryption.prepare(
+                            context.applicationContext,
+                            context.getDatabasePath("excelsior.db")
+                        )
+                    )
                 ).addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10
+                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
+                    MIGRATION_11_12, MIGRATION_12_13
                 )
                     .build().also { instance = it }
             }

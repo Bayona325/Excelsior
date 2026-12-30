@@ -16,6 +16,14 @@ import com.excelsior.escritura.data.local.ProjectEntity
 import com.excelsior.escritura.data.local.RecommendationEntity
 import com.excelsior.escritura.data.local.TagEntity
 import com.excelsior.escritura.data.local.TopicEntity
+import com.excelsior.escritura.data.local.StoryEntity
+import com.excelsior.escritura.data.local.WorldEntryEntity
+import com.excelsior.escritura.data.local.StoryWorldEntryEntity
+import com.excelsior.escritura.data.local.WorldOverrideEntity
+import com.excelsior.escritura.data.local.ArcEntity
+import com.excelsior.escritura.data.local.ChapterEntity
+import com.excelsior.escritura.data.local.SceneEntity
+import com.excelsior.escritura.data.local.WorldRelationshipEntity
 import com.excelsior.escritura.domain.model.ProjectType
 import com.excelsior.escritura.domain.model.ClassificationProposal
 import com.excelsior.escritura.domain.model.RecommendationStatus
@@ -30,6 +38,106 @@ class ProjectRepository(private val database: AppDatabase) {
     private val dao = database.projectDao()
 
     fun observeProjects(): Flow<List<ProjectEntity>> = dao.observeProjects()
+
+    fun observeStories(projectId: Long): Flow<List<StoryEntity>> = dao.observeStories(projectId)
+    fun observeWorldEntries(projectId: Long): Flow<List<WorldEntryEntity>> = dao.observeWorldEntries(projectId)
+    fun observeStoryWorldEntries(projectId: Long): Flow<List<StoryWorldEntryEntity>> = dao.observeStoryWorldEntries(projectId)
+    fun observeWorldOverrides(projectId: Long): Flow<List<WorldOverrideEntity>> = dao.observeWorldOverrides(projectId)
+    fun observeWorldRelationships(projectId: Long): Flow<List<WorldRelationshipEntity>> = dao.observeWorldRelationships(projectId)
+    fun observeArcs(storyId: Long): Flow<List<ArcEntity>> = dao.observeArcs(storyId)
+    fun observeChapters(storyId: Long): Flow<List<ChapterEntity>> = dao.observeChapters(storyId)
+    fun observeScenes(storyId: Long): Flow<List<SceneEntity>> = dao.observeScenes(storyId)
+
+    suspend fun ensureStories(projectId: Long) = database.withTransaction {
+        if (dao.getStories(projectId).isEmpty()) {
+            val now = System.currentTimeMillis()
+            dao.insertStory(StoryEntity(projectId = projectId, name = "Canon", kind = "CANON", createdAt = now, updatedAt = now))
+        }
+    }
+
+    suspend fun createStory(projectId: Long, name: String, isAlternateUniverse: Boolean, basedOnStoryId: Long?) = database.withTransaction {
+        require(name.isNotBlank()) { "Escribe el nombre de la historia." }
+        val stories = dao.getStories(projectId)
+        val canon = stories.firstOrNull { it.kind == "CANON" }
+        require(canon != null || !isAlternateUniverse) { "Crea primero la historia canon." }
+        val parent = if (isAlternateUniverse) basedOnStoryId?.let { dao.getStory(it) } ?: canon else null
+        require(parent == null || parent.projectId == projectId) { "La historia base pertenece a otro proyecto." }
+        val now = System.currentTimeMillis()
+        dao.insertStory(
+            StoryEntity(
+                projectId = projectId,
+                name = name.trim(),
+                kind = if (isAlternateUniverse) "AU" else "CANON",
+                basedOnStoryId = parent?.id,
+                sortOrder = stories.size,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        touchProject(projectId)
+    }
+
+    suspend fun createWorldEntry(projectId: Long, storyId: Long, type: String, name: String, summary: String, details: String, imageUris: String = "") = database.withTransaction {
+        require(name.isNotBlank()) { "Escribe un nombre para la ficha." }
+        require(dao.getStory(storyId)?.projectId == projectId) { "La historia no pertenece a este universo." }
+        val now = System.currentTimeMillis()
+        val entryId = dao.insertWorldEntry(
+            WorldEntryEntity(projectId = projectId, type = type, name = name.trim(), summary = summary.trim(), details = details.trim(), imageUris = imageUris, createdAt = now, updatedAt = now)
+        )
+        dao.insertStoryWorldEntry(StoryWorldEntryEntity(storyId = storyId, worldEntryId = entryId))
+        touchProject(projectId)
+    }
+
+    suspend fun saveWorldOverride(storyId: Long, entryId: Long, fieldKey: String, value: String) = database.withTransaction {
+        val story = requireNotNull(dao.getStory(storyId)) { "No se encontró la historia." }
+        val entryProjectId = requireNotNull(dao.getWorldEntry(entryId)) { "No se encontró la ficha." }.projectId
+        require(story.kind == "AU") { "Las variaciones solo se guardan dentro de un AU." }
+        require(story.projectId == entryProjectId) { "La ficha pertenece a otro universo." }
+        dao.saveWorldOverride(WorldOverrideEntity(storyId = storyId, worldEntryId = entryId, fieldKey = fieldKey, value = value, updatedAt = System.currentTimeMillis()))
+        touchProject(story.projectId)
+    }
+
+    suspend fun saveWorldEntry(entry: WorldEntryEntity, name: String, summary: String, details: String, imageUris: String = entry.imageUris) = database.withTransaction {
+        require(name.isNotBlank()) { "Escribe un nombre para la ficha." }
+        dao.updateWorldEntry(entry.copy(name = name.trim(), summary = summary.trim(), details = details.trim(), imageUris = imageUris, updatedAt = System.currentTimeMillis()))
+        touchProject(entry.projectId)
+    }
+
+    suspend fun createWorldRelationship(projectId: Long, sourceEntryId: Long, targetEntryId: Long, label: String, description: String) = database.withTransaction {
+        require(sourceEntryId != targetEntryId) { "Elige dos fichas distintas para relacionarlas." }
+        require(label.isNotBlank()) { "Escribe el tipo de relación." }
+        val source = requireNotNull(dao.getWorldEntry(sourceEntryId)) { "No se encontró la ficha de origen." }
+        val target = requireNotNull(dao.getWorldEntry(targetEntryId)) { "No se encontró la ficha de destino." }
+        require(source.projectId == projectId && target.projectId == projectId) { "Las fichas deben pertenecer al mismo universo." }
+        dao.insertWorldRelationship(WorldRelationshipEntity(projectId = projectId, sourceEntryId = sourceEntryId, targetEntryId = targetEntryId, label = label.trim(), description = description.trim(), updatedAt = System.currentTimeMillis()))
+        touchProject(projectId)
+    }
+
+    suspend fun createArc(storyId: Long, title: String) = database.withTransaction {
+        require(title.isNotBlank()) { "Escribe el nombre del arco." }
+        val arcs = dao.getArcs(storyId)
+        dao.insertArc(ArcEntity(storyId = storyId, title = title.trim(), sortOrder = arcs.size, updatedAt = System.currentTimeMillis()))
+        dao.getStory(storyId)?.let { touchProject(it.projectId) }
+    }
+
+    suspend fun createChapter(arcId: Long, title: String) = database.withTransaction {
+        require(title.isNotBlank()) { "Escribe el título del capítulo." }
+        val chapters = dao.getChapters(arcId)
+        dao.insertChapter(ChapterEntity(arcId = arcId, title = title.trim(), sortOrder = chapters.size, updatedAt = System.currentTimeMillis()))
+        dao.getArc(arcId)?.let { dao.getStory(it.storyId)?.let { story -> touchProject(story.projectId) } }
+    }
+
+    suspend fun saveChapter(chapter: ChapterEntity, title: String, content: String) = database.withTransaction {
+        val updated = chapter.copy(title = title.trim().ifBlank { chapter.title }, content = content, updatedAt = System.currentTimeMillis())
+        dao.updateChapter(updated)
+        dao.getArc(chapter.arcId)?.let { dao.getStory(it.storyId)?.let { story -> touchProject(story.projectId) } }
+    }
+
+    suspend fun createScene(chapterId: Long, title: String) = database.withTransaction {
+        require(title.isNotBlank()) { "Escribe el nombre de la escena." }
+        val scenes = dao.getScenes(chapterId)
+        dao.insertScene(SceneEntity(chapterId = chapterId, title = title.trim(), sortOrder = scenes.size, updatedAt = System.currentTimeMillis()))
+    }
 
     fun observeAreas(projectId: Long): Flow<List<AreaEntity>> = dao.observeAreas(projectId)
 
@@ -62,11 +170,20 @@ class ProjectRepository(private val database: AppDatabase) {
         val project = requireNotNull(dao.getProject(projectId)) {
             "No se encontró el proyecto que quieres exportar."
         }
+        val stories = dao.getStories(projectId)
+        val arcs = stories.flatMap { dao.getArcs(it.id) }
+        val chapters = arcs.flatMap { dao.getChapters(it.id) }
         ProjectExportData(
             project,
             dao.getAreas(projectId),
             dao.getFragments(projectId),
-            dao.getFragmentAreas(projectId)
+            dao.getFragmentAreas(projectId),
+            stories,
+            dao.getWorldEntries(projectId),
+            dao.getWorldRelationships(projectId),
+            arcs,
+            chapters,
+            chapters.flatMap { dao.getScenes(it.id) }
         )
     }
 
@@ -76,6 +193,7 @@ class ProjectRepository(private val database: AppDatabase) {
             val projectId = dao.insertProject(
                 ProjectEntity(name = name.trim(), type = type.name, createdAt = now, updatedAt = now)
             )
+            dao.insertStory(StoryEntity(projectId = projectId, name = "Canon", kind = "CANON", createdAt = now, updatedAt = now))
             val initialAreas = templateAreas?.takeIf { it.isNotEmpty() } ?: (suggestedAreas(type) + standardWorldAreas)
             initialAreas.distinct().forEachIndexed { index, areaName ->
                 dao.insertArea(
@@ -394,10 +512,12 @@ class ProjectRepository(private val database: AppDatabase) {
     suspend fun previewPdfImport(
         projectId: Long,
         fileName: String,
-        result: PdfImportResult
+        result: PdfImportResult,
+        targetStoryId: Long? = null
     ): PdfImportPreview {
         val duplicateFile = dao.findImportSource(projectId, result.fileHash) != null
         val existing = dao.getFragments(projectId)
+        val projectAreas = dao.getAreas(projectId)
         val candidates = mutableListOf<PdfImportCandidate>()
         val seenInDocument = mutableMapOf<String, String>()
         var index = 0
@@ -419,20 +539,34 @@ class ProjectRepository(private val database: AppDatabase) {
                         possibleConflict != null -> PdfCandidateKind.POSSIBLE_CONTRADICTION
                         else -> PdfCandidateKind.NEW
                     }
-                    candidates += PdfImportCandidate(index++, page.pageNumber, text, kind, possibleConflict ?: exact)
+                    candidates += PdfImportCandidate(
+                        index++, page.pageNumber, text, kind, possibleConflict ?: exact,
+                        suggestedAreaId = suggestImportArea(text, projectAreas)
+                    )
                     seenInDocument.putIfAbsent(hash, text)
                 }
             }
         }
-        return PdfImportPreview(fileName, duplicateFile, candidates, result.totalPages)
+        val storyName = targetStoryId?.let { dao.getStory(it)?.name }
+        return PdfImportPreview(fileName, duplicateFile, candidates, result.totalPages, storyName)
     }
 
     suspend fun saveImportedPdf(
         projectId: Long,
         fileName: String,
         result: PdfImportResult,
-        selectedIndexes: Set<Int>? = null
+        selectedIndexes: Set<Int>? = null,
+        areaAssignments: Map<Int, Long?> = emptyMap(),
+        targetStoryId: Long? = null
     ): PdfImportSummary = database.withTransaction {
+        targetStoryId?.let { storyId ->
+            require(dao.getStory(storyId)?.projectId == projectId) { "La historia seleccionada pertenece a otro universo." }
+        }
+        areaAssignments.values.filterNotNull().forEach { areaId ->
+            require(dao.getArea(areaId)?.projectId == projectId) {
+                "La importación contiene un área que no pertenece al proyecto."
+            }
+        }
         if (dao.findImportSource(projectId, result.fileHash) != null) {
             return@withTransaction PdfImportSummary(duplicateFile = true, importedFragments = 0)
         }
@@ -449,6 +583,7 @@ class ProjectRepository(private val database: AppDatabase) {
             )
         )
         var nextOrder = (dao.getLastFragmentOrder(projectId) ?: -1) + 1
+        val projectAreas = dao.getAreas(projectId)
         var importedFragments = 0
         var candidateIndex = 0
         result.pages.forEach { page ->
@@ -460,12 +595,14 @@ class ProjectRepository(private val database: AppDatabase) {
                         val insertedId = dao.insertImportedFragment(
                             FragmentEntity(
                                 projectId = projectId,
-                                areaId = null,
+                                areaId = if (currentIndex in areaAssignments) areaAssignments[currentIndex]
+                                else suggestImportArea(normalizedContent, projectAreas),
                                 text = content,
                                 sourcePage = page.pageNumber,
                                 sortOrder = nextOrder++,
                                 updatedAt = System.currentTimeMillis(),
-                                contentHash = normalizedContentHash(normalizedContent)
+                                contentHash = normalizedContentHash(normalizedContent),
+                                storyId = targetStoryId
                             )
                         )
                         if (insertedId != -1L) importedFragments++
@@ -484,6 +621,30 @@ class ProjectRepository(private val database: AppDatabase) {
         val union = firstWords union secondWords
         val overlap = (firstWords intersect secondWords).size.toDouble() / union.size
         return overlap >= 0.72 && containsNegation(first) != containsNegation(second)
+    }
+
+    private fun suggestImportArea(text: String, areas: List<AreaEntity>): Long? {
+        val normalized = text.lowercase(Locale.ROOT)
+        val aliases = mapOf(
+            "personajes" to listOf("personaje", "protagonista", "antagonista", "motivación", "personalidad"),
+            "relaciones" to listOf("relación", "amistad", "enemigo", "pareja", "familia"),
+            "lugares" to listOf("lugar", "ciudad", "reino", "bosque", "ubicación"),
+            "cronología" to listOf("fecha", "año", "antes", "después", "cronología", "era"),
+            "trama" to listOf("trama", "arco", "conflicto", "giro", "desenlace"),
+            "capítulos" to listOf("capítulo", "escena", "borrador"),
+            "estilo" to listOf("estilo", "voz", "tono", "narración"),
+            "mundo" to listOf("regla", "magia", "especie", "cultura", "poder", "worldbuilding")
+        )
+        val ranked = areas.map { area ->
+            val name = area.name.lowercase(Locale.ROOT)
+            var score = if (normalized.contains(name)) 3 else 0
+            aliases.entries.firstOrNull { (key, _) -> name.contains(key) }?.value?.forEach { alias ->
+                if (Regex("\\b${Regex.escape(alias)}\\w*", RegexOption.IGNORE_CASE).containsMatchIn(normalized)) score += 1
+            }
+            area to score
+        }.filter { it.second > 0 }.sortedByDescending { it.second }
+        val best = ranked.firstOrNull() ?: return null
+        return best.first.id.takeIf { ranked.size == 1 || best.second > (ranked.getOrNull(1)?.second ?: 0) }
     }
 
     private fun meaningfulWords(text: String): Set<String> = text.lowercase(Locale.ROOT)
@@ -590,6 +751,43 @@ class ProjectRepository(private val database: AppDatabase) {
         }
         touchProject(projectId)
         savedCount
+    }
+
+    suspend fun analyzeLocalRecommendations(projectId: Long): Int {
+        val areas = dao.getAreas(projectId)
+        val fragments = dao.getFragments(projectId)
+        val entries = dao.getWorldEntries(projectId)
+        val drafts = mutableListOf<RecommendationDraft>()
+        val characterArea = areas.firstOrNull { it.name.contains("Personajes", ignoreCase = true) }?.id
+        val placeArea = areas.firstOrNull { it.name.contains("Lugares", ignoreCase = true) }?.id
+        entries.filter { it.type == "PERSONAJE" }.forEach { entry ->
+            if (entry.summary.isBlank() && entry.details.isBlank()) {
+                drafts += RecommendationDraft(characterArea, "Completar la ficha de ${entry.name}", "La ficha no tiene resumen ni detalles; añade personalidad, motivación o datos que ayuden a escribir sus escenas.")
+            } else if (entry.summary.isBlank()) {
+                drafts += RecommendationDraft(characterArea, "Añadir un resumen para ${entry.name}", "La ficha tiene detalles, pero carece de un resumen para reconocer rápidamente al personaje.")
+            }
+        }
+        entries.filter { it.type == "LUGAR" && it.summary.isBlank() && it.details.isBlank() }.forEach { entry ->
+            drafts += RecommendationDraft(placeArea, "Describir ${entry.name}", "El lugar tiene una ficha vacía; añade rasgos o detalles que sirvan para ambientar sus escenas.")
+        }
+        val unclassified = fragments.count { it.areaId == null }
+        if (unclassified > 0) {
+            drafts += RecommendationDraft(null, "Clasificar $unclassified fragmentos", "Estos fragmentos todavía no tienen un área asignada. Puedes revisarlos manualmente en Organizar.")
+        }
+        val events = entries.filter { it.type == "EVENTO" }
+            .mapNotNull { entry -> Regex("\\b(?:[12]\\d{3})\\b").find("${entry.name} ${entry.summary} ${entry.details}")?.value?.toIntOrNull() }
+            .distinct().sorted()
+        if (events.size >= 2 && events.zipWithNext().any { (first, second) -> second - first > 10 }) {
+            drafts += RecommendationDraft(areas.firstOrNull { it.name.contains("Cronología", true) }?.id, "Revisar los saltos de la cronología", "Hay eventos con años separados por más de diez años; comprueba si falta un acontecimiento importante.")
+        }
+        dao.getStories(projectId).forEach { story ->
+            dao.getArcs(story.id).forEach { arc ->
+                if (dao.getChapters(arc.id).isEmpty()) {
+                    drafts += RecommendationDraft(null, "Añadir capítulos al arco ${arc.title}", "El arco no tiene capítulos todavía. Decide qué escenas desarrollan y resuelven su conflicto.")
+                }
+            }
+        }
+        return saveRecommendations(projectId, drafts)
     }
 
     suspend fun updateRecommendationStatus(
@@ -736,19 +934,27 @@ data class PdfImportCandidate(
     val pageNumber: Int,
     val text: String,
     val kind: PdfCandidateKind,
-    val matchedText: String? = null
+    val matchedText: String? = null,
+    val suggestedAreaId: Long? = null
 )
 
 data class PdfImportPreview(
     val fileName: String,
     val duplicateFile: Boolean,
     val candidates: List<PdfImportCandidate>,
-    val totalPages: Int = 0
+    val totalPages: Int = 0,
+    val targetStoryName: String? = null
 )
 
 data class ProjectExportData(
     val project: ProjectEntity,
     val areas: List<AreaEntity>,
     val fragments: List<FragmentEntity>,
-    val fragmentAreas: List<FragmentAreaEntity>
+    val fragmentAreas: List<FragmentAreaEntity>,
+    val stories: List<StoryEntity>,
+    val worldEntries: List<WorldEntryEntity>,
+    val worldRelationships: List<WorldRelationshipEntity>,
+    val arcs: List<ArcEntity>,
+    val chapters: List<ChapterEntity>,
+    val scenes: List<SceneEntity>
 )

@@ -8,6 +8,7 @@ import android.net.Uri
 import com.excelsior.escritura.data.local.AreaEntity
 import com.excelsior.escritura.data.local.FragmentEntity
 import com.excelsior.escritura.data.local.FragmentAreaEntity
+import com.excelsior.escritura.data.repository.ProjectExportData
 import com.excelsior.escritura.data.repository.ProjectRepository
 import com.excelsior.escritura.domain.model.ProjectType
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +20,8 @@ import java.util.zip.ZipOutputStream
 
 enum class ExportFormat(val mimeType: String, val extension: String) {
     PDF("application/pdf", "pdf"),
-    DOCX("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx")
+    DOCX("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"),
+    HTML("text/html", "html")
 }
 
 class ProjectExporter(
@@ -44,6 +46,7 @@ class ProjectExporter(
                         data.fragments,
                         data.fragmentAreas
                     )
+                    ExportFormat.HTML -> writeHtml(it, data)
                 }
             }
         }
@@ -63,6 +66,65 @@ class ProjectExporter(
         } finally {
             document.close()
         }
+    }
+
+    private fun writeHtml(output: OutputStream, data: ProjectExportData) {
+        fun esc(value: String) = value.replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+        fun paragraphs(value: String) = value.split(Regex("\\n\\s*\\n")).joinToString("") {
+            "<p>${esc(it).replace("\n", "<br>")}</p>"
+        }
+        val html = buildString {
+            append("<!doctype html><html lang=\"es\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${esc(data.project.name)}</title>")
+            append("<style>body{max-width:48rem;margin:3rem auto;padding:0 1.25rem;color:#282725;font:1.05rem/1.75 Georgia,serif}h1,h2,h3{font-family:Arial,sans-serif;line-height:1.25}h1{color:#15354d}section{margin:2.5rem 0}article{margin:1.5rem 0}small{color:#666}</style></head><body>")
+            append("<header><h1>${esc(data.project.name)}</h1><p>${esc(ProjectType.fromStoredValue(data.project.type).label)}</p></header>")
+            append("<nav><h2>Índice</h2><ul><li><a href=\"#historias\">Historias</a></li><li><a href=\"#mundo\">Worldbuilding</a></li><li><a href=\"#notas\">Notas organizadas</a></li></ul></nav>")
+            append("<main><section id=\"historias\"><h2>Historias</h2>")
+            data.stories.forEach { story ->
+                append("<article><h3>${esc(story.name)}${if (story.kind == "AU") " (AU)" else ""}</h3>")
+                data.arcs.filter { it.storyId == story.id }.forEach { arc ->
+                    append("<h3>${esc(arc.title)}</h3>")
+                    data.chapters.filter { it.arcId == arc.id }.forEach { chapter ->
+                        append("<h4>${esc(chapter.title)}</h4>")
+                        if (chapter.content.isNotBlank()) append(paragraphs(chapter.content))
+                        data.scenes.filter { it.chapterId == chapter.id }.forEach { scene ->
+                            append("<h5>${esc(scene.title)}</h5>")
+                            if (scene.content.isNotBlank()) append(paragraphs(scene.content))
+                        }
+                    }
+                }
+                append("</article>")
+            }
+            append("</section><section id=\"mundo\"><h2>Worldbuilding</h2>")
+            data.worldEntries.groupBy { it.type }.forEach { (type, entries) ->
+                append("<h3>${esc(type)}</h3>")
+                entries.forEach { entry ->
+                    append("<article><h4>${esc(entry.name)}</h4>")
+                    if (entry.summary.isNotBlank()) append("<p><strong>${esc(entry.summary)}</strong></p>")
+                    if (entry.details.isNotBlank()) append(paragraphs(entry.details))
+                    val linkedNames = data.worldRelationships.filter { it.sourceEntryId == entry.id }
+                        .mapNotNull { relation -> data.worldEntries.find { it.id == relation.targetEntryId }?.let { "${relation.label}: ${it.name}" } }
+                    if (linkedNames.isNotEmpty()) append("<p><small>${esc(linkedNames.joinToString(" · "))}</small></p>")
+                    append("</article>")
+                }
+            }
+            append("</section><section id=\"notas\"><h2>Notas organizadas</h2>")
+            val assigned = data.fragmentAreas.groupBy { it.fragmentId }.mapValues { row -> row.value.map { it.areaId } }
+            val grouped = data.areas.associate { area -> area.name to data.fragments.filter { it.areaId == area.id || area.id in assigned[it.id].orEmpty() }.distinctBy { it.id } }.toMutableMap()
+            grouped["Sin clasificar"] = data.fragments.filter { it.areaId == null && assigned[it.id].isNullOrEmpty() }
+            grouped.forEach { (name, fragments) ->
+                append("<h3>${esc(name)}</h3>")
+                fragments.forEach { fragment ->
+                    append("<article>")
+                    if (fragment.title.isNotBlank()) append("<h4>${esc(fragment.title)}</h4>")
+                    append(paragraphs(fragment.text))
+                    fragment.sourcePage?.let { append("<small>Página de origen: $it</small>") }
+                    append("</article>")
+                }
+            }
+            append("</section></main></body></html>")
+        }
+        output.write(html.toByteArray(Charsets.UTF_8))
     }
 
 }

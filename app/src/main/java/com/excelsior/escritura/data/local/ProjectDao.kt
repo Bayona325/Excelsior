@@ -10,6 +10,114 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ProjectDao {
+    @Query("SELECT * FROM stories WHERE projectId = :projectId ORDER BY sortOrder, id")
+    fun observeStories(projectId: Long): Flow<List<StoryEntity>>
+
+    @Query("SELECT * FROM stories WHERE projectId = :projectId ORDER BY sortOrder, id")
+    suspend fun getStories(projectId: Long): List<StoryEntity>
+
+    @Query("SELECT * FROM stories WHERE id = :storyId LIMIT 1")
+    suspend fun getStory(storyId: Long): StoryEntity?
+
+    @Insert
+    suspend fun insertStory(story: StoryEntity): Long
+
+    @Update
+    suspend fun updateStory(story: StoryEntity)
+
+    @Delete
+    suspend fun deleteStory(story: StoryEntity)
+
+    @Query("SELECT * FROM world_entries WHERE projectId = :projectId ORDER BY type, name, id")
+    fun observeWorldEntries(projectId: Long): Flow<List<WorldEntryEntity>>
+
+    @Query("SELECT * FROM world_entries WHERE projectId = :projectId ORDER BY type, name, id")
+    suspend fun getWorldEntries(projectId: Long): List<WorldEntryEntity>
+
+    @Insert
+    suspend fun insertWorldEntry(entry: WorldEntryEntity): Long
+
+    @Query("SELECT * FROM world_entries WHERE id = :entryId LIMIT 1")
+    suspend fun getWorldEntry(entryId: Long): WorldEntryEntity?
+
+    @Update
+    suspend fun updateWorldEntry(entry: WorldEntryEntity)
+
+    @Delete
+    suspend fun deleteWorldEntry(entry: WorldEntryEntity)
+
+    @Query("SELECT * FROM story_world_entries WHERE storyId IN (SELECT id FROM stories WHERE projectId = :projectId)")
+    fun observeStoryWorldEntries(projectId: Long): Flow<List<StoryWorldEntryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertStoryWorldEntry(link: StoryWorldEntryEntity)
+
+    @Query("SELECT * FROM world_overrides WHERE storyId IN (SELECT id FROM stories WHERE projectId = :projectId)")
+    fun observeWorldOverrides(projectId: Long): Flow<List<WorldOverrideEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveWorldOverride(override: WorldOverrideEntity)
+
+    @Query("DELETE FROM world_overrides WHERE storyId = :storyId AND worldEntryId = :worldEntryId AND fieldKey = :fieldKey")
+    suspend fun deleteWorldOverride(storyId: Long, worldEntryId: Long, fieldKey: String)
+
+    @Query("SELECT * FROM world_relationships WHERE projectId = :projectId ORDER BY label, sourceEntryId, targetEntryId")
+    fun observeWorldRelationships(projectId: Long): Flow<List<WorldRelationshipEntity>>
+
+    @Query("SELECT * FROM world_relationships WHERE projectId = :projectId ORDER BY label, sourceEntryId, targetEntryId")
+    suspend fun getWorldRelationships(projectId: Long): List<WorldRelationshipEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertWorldRelationship(relationship: WorldRelationshipEntity): Long
+
+    @Query("SELECT * FROM arcs WHERE storyId = :storyId ORDER BY sortOrder, id")
+    fun observeArcs(storyId: Long): Flow<List<ArcEntity>>
+
+    @Query("SELECT * FROM arcs WHERE storyId = :storyId ORDER BY sortOrder, id")
+    suspend fun getArcs(storyId: Long): List<ArcEntity>
+
+    @Query("SELECT * FROM arcs WHERE id = :arcId LIMIT 1")
+    suspend fun getArc(arcId: Long): ArcEntity?
+
+    @Insert
+    suspend fun insertArc(arc: ArcEntity): Long
+
+    @Update
+    suspend fun updateArc(arc: ArcEntity)
+
+    @Delete
+    suspend fun deleteArc(arc: ArcEntity)
+
+    @Query("SELECT chapters.* FROM chapters INNER JOIN arcs ON arcs.id = chapters.arcId WHERE arcs.storyId = :storyId ORDER BY arcs.sortOrder, chapters.sortOrder, chapters.id")
+    fun observeChapters(storyId: Long): Flow<List<ChapterEntity>>
+
+    @Query("SELECT * FROM chapters WHERE arcId = :arcId ORDER BY sortOrder, id")
+    suspend fun getChapters(arcId: Long): List<ChapterEntity>
+
+    @Insert
+    suspend fun insertChapter(chapter: ChapterEntity): Long
+
+    @Update
+    suspend fun updateChapter(chapter: ChapterEntity)
+
+    @Delete
+    suspend fun deleteChapter(chapter: ChapterEntity)
+
+    @Query("SELECT scenes.* FROM scenes INNER JOIN chapters ON chapters.id = scenes.chapterId INNER JOIN arcs ON arcs.id = chapters.arcId WHERE arcs.storyId = :storyId ORDER BY chapters.sortOrder, scenes.sortOrder, scenes.id")
+    fun observeScenes(storyId: Long): Flow<List<SceneEntity>>
+
+    @Query("SELECT * FROM scenes WHERE chapterId = :chapterId ORDER BY sortOrder, id")
+    suspend fun getScenes(chapterId: Long): List<SceneEntity>
+
+    @Insert
+    suspend fun insertScene(scene: SceneEntity): Long
+
+    @Update
+    suspend fun updateScene(scene: SceneEntity)
+
+    @Delete
+    suspend fun deleteScene(scene: SceneEntity)
+
     @Query("SELECT * FROM projects ORDER BY updatedAt DESC")
     fun observeProjects(): Flow<List<ProjectEntity>>
 

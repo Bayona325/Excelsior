@@ -1,6 +1,7 @@
 package com.excelsior.escritura.data.importer
 
 import android.content.Context
+import android.util.Xml
 import android.database.Cursor
 import android.graphics.Bitmap
 import android.graphics.Matrix
@@ -19,7 +20,10 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.ByteArrayInputStream
+import java.util.zip.ZipInputStream
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.Locale
@@ -63,6 +67,20 @@ class PdfImporter(private val context: Context) {
             }
             val fileHash = digest.digest().toHex()
             val pages = ArrayList<PdfPageText>()
+            val displayName = displayName(uri)
+            val extension = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            if (extension in setOf("txt", "md", "markdown", "docx")) {
+                val text = when (extension) {
+                    "docx" -> extractDocxText(tempFile)
+                    else -> tempFile.readText(Charsets.UTF_8).removePrefix("\uFEFF")
+                }.trim()
+                onProgress(1, 1, false)
+                if (text.isNotBlank()) pages += PdfPageText(1, text)
+                return@withContext PdfImportResult(fileHash, pages, 1)
+            }
+            if (extension.isNotBlank() && extension != "pdf") {
+                throw IOException("Formato no compatible. Selecciona PDF, DOCX, Markdown o TXT.")
+            }
             var totalPages = 0
 
             try {
@@ -120,6 +138,43 @@ class PdfImporter(private val context: Context) {
         } finally {
             tempFile.delete()
         }
+    }
+
+    private fun extractDocxText(file: File): String {
+        var documentXml: ByteArray? = null
+        ZipInputStream(file.inputStream()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.name == "word/document.xml") {
+                    val buffer = ByteArrayOutputStream()
+                    zip.copyTo(buffer)
+                    documentXml = buffer.toByteArray()
+                    break
+                }
+            }
+        }
+        val xml = documentXml ?: throw IOException("El DOCX no contiene el documento principal de Word.")
+        val parser = Xml.newPullParser()
+        parser.setInput(ByteArrayInputStream(xml), "UTF-8")
+        val text = StringBuilder()
+        var insideText = false
+        while (parser.eventType != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            when (parser.eventType) {
+                org.xmlpull.v1.XmlPullParser.START_TAG -> when (parser.name) {
+                    "t" -> insideText = true
+                    "tab" -> text.append('\t')
+                    "br" -> text.append('\n')
+                }
+                org.xmlpull.v1.XmlPullParser.TEXT -> if (insideText) text.append(parser.text)
+                org.xmlpull.v1.XmlPullParser.END_TAG -> when (parser.name) {
+                    "t" -> insideText = false
+                    "p" -> text.append('\n')
+                    "tr" -> text.append('\n')
+                }
+            }
+            parser.next()
+        }
+        return text.toString()
     }
 
     private suspend fun extractWithOcr(
